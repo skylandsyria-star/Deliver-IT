@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { FEATURES, NAV, SHORTCUTS, damascusNow, money, waitLabel, waitTone, type SectionId } from './data'
 import { Icon } from './icons'
+import { SectionView } from './desk/Sections'
 import { OrdersPage, type OrdersFocus } from './orders/OrdersPage'
 import { consumedCount, elapsedSeconds, isFull, officeShare, ordersByStatus } from './orders/logic'
 import { OrdersProvider, useOrders } from './orders/store'
@@ -49,6 +50,13 @@ function Shell() {
   function composeOrder() {
     setFocus({ compose: true })
     openSection('orders')
+  }
+
+  function openShortcut(label: string) {
+    if (label === 'إضافة طلب') composeOrder()
+    else if (label === 'تسجيل دين') openSection('debts')
+    else if (label === 'إغلاق حساب كابتن') openSection('captains')
+    else if (label === 'إضافة مصروف') openSection('expenses')
   }
 
   return (
@@ -120,19 +128,12 @@ function Shell() {
               now={now.getTime()}
               onOpenOrder={openOrder}
               onCompose={composeOrder}
+              onShortcut={openShortcut}
             />
           ) : section === 'orders' ? (
             <OrdersPage now={now.getTime()} focus={focus} onFocusHandled={clearFocus} />
           ) : (
-            <section className="placeholder glass">
-              <p className="eyebrow">القسم التالي في خارطة المنتج</p>
-              <h2>{current.label}</h2>
-              <p>{current.purpose}</p>
-              {current.note ? <p className="note">{current.note}</p> : null}
-              <button type="button" className="btn primary" onClick={() => openSection('home')}>
-                العودة إلى الرئيسية
-              </button>
-            </section>
+            <SectionView section={section} />
           )}
         </main>
       </div>
@@ -147,14 +148,15 @@ function Home({
   now,
   onOpenOrder,
   onCompose,
+  onShortcut,
 }: {
   progress: number
   now: number
   onOpenOrder: (orderNumber: number) => void
   onCompose: () => void
+  onShortcut: (label: string) => void
 }) {
   const { state } = useOrders()
-  const [hint, setHint] = useState('')
   const waiting = ordersByStatus(state, 'waiting')
   const assigned = ordersByStatus(state, 'assigned')
   const completed = ordersByStatus(state, 'completed')
@@ -227,15 +229,11 @@ function Home({
             key={label}
             type="button"
             className="chip action"
-            onClick={() => {
-              if (label === 'إضافة طلب') onCompose()
-              else setHint(`«${label}» يصل مع أقسام التشغيل في المرحلة التالية.`)
-            }}
+            onClick={() => (label === 'إضافة طلب' ? onCompose() : onShortcut(label))}
           >
             {label}
           </button>
         ))}
-        {hint ? <p className="hint">{hint}</p> : null}
       </section>
 
       <section className="split">
