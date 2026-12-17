@@ -1,0 +1,35 @@
+{
+  "name": "deliverit",
+  "version": "1.0.0",
+  "description": "Smart administrative and operations management application for delivery offices, streamlining dispatch workflows, order tracking, driver coordination, and commission settlements to boost operational efficiency.",
+  "main": "index.js",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/skylandsyria-star/Deliver-IT.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/skylandsyria-star/Deliver-IT/issues"
+  },
+  "homepage": "https://github.com/skylandsyria-star/Deliver-IT#readme",
+  "dependencies": {
+    "@fontsource/cairo": "^5.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  },
+  "type": "module"
+}
