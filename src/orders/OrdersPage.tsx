@@ -10,7 +10,6 @@ import {
   matchesQuery,
   officeShare,
   ordersByStatus,
-  sheetEntries,
   type Order,
   type OrderStatus,
   type Result,
@@ -35,7 +34,6 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
   const [selected, setSelected] = useState<number | null>(null)
   const [compose, setCompose] = useState(false)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
-  const [openLedger, setOpenLedger] = useState<string | null>('mazzeh')
   const [seenFocus, setSeenFocus] = useState<OrdersFocus>(null)
 
   if (focus !== seenFocus) {
@@ -43,7 +41,6 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
     if (focus) {
       if (focus.query != null) setQuery(focus.query)
       else setQuery('')
-      if (focus.captainId) setOpenLedger(focus.captainId)
       if (focus.compose) {
         setCompose(true)
         setTab('waiting')
@@ -73,7 +70,6 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
         setCompose(false)
         setSelected(next.number)
         setTab(next.status)
-        if (next.captainId) setOpenLedger(next.captainId)
       }
     }
     return result
@@ -225,94 +221,6 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
           )}
         </div>
       </div>
-
-      <section className="ledger" aria-label="دفاتر الكباتن">
-        <header className="panel-title">
-          <h2>دفاتر الكباتن</h2>
-          <span>كل دفتر مستقل · الحد {state.captains[0]?.bookLimit ?? 150} ورقة</span>
-        </header>
-        <div className="ledger-grid">
-          {state.captains.map((captain) => {
-            const used = consumedCount(state, captain)
-            const entries = sheetEntries(state, captain).sort(
-              (a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0),
-            )
-            const open = openLedger === captain.id
-            const ratio = Math.min(100, Math.round((used / captain.bookLimit) * 100))
-            return (
-              <article
-                key={captain.id}
-                className={open ? 'book glass current' : 'book glass'}
-                data-testid={`book-${captain.id}`}
-              >
-                <button
-                  type="button"
-                  className="book-head"
-                  onClick={() => setOpenLedger(open ? null : captain.id)}
-                >
-                  <span>
-                    <strong>{captain.name}</strong>
-                    <small className="num">{captain.phone}</small>
-                  </span>
-                  <em className={captain.active ? 'tag ok' : 'tag stop'}>
-                    {captain.active ? 'نشط' : 'موقوف'}
-                  </em>
-                </button>
-                <p className="book-meta">
-                  دفتر <b className="num">{captain.bookNumber}</b>
-                  {isFull(state, captain) ? <span className="tag stop">دفتر ممتلئ</span> : null}
-                </p>
-                <div className="meter" role="meter" aria-valuenow={used} aria-valuemin={0} aria-valuemax={captain.bookLimit} aria-label={`استهلاك دفتر ${captain.name}`}>
-                  <span style={{ width: `${ratio}%` }} />
-                </div>
-                <p className="book-count num">
-                  {used}/{captain.bookLimit}
-                  <small>متبقي {Math.max(0, captain.bookLimit - used)}</small>
-                </p>
-                {open ? (
-                  <div className="book-body">
-                    {captain.openingConsumed > 0 ? (
-                      <p className="fine">
-                        أوراق سابقة في هذا الدفتر: <b className="num">{captain.openingConsumed}</b>
-                      </p>
-                    ) : null}
-                    {entries.length === 0 ? (
-                      <p className="empty">لا أوراق مربوطة بطلبات في هذا الدفتر.</p>
-                    ) : (
-                      <ul>
-                        {entries.map((entry) => (
-                          <li key={entry.number}>
-                            <b className="num">#{entry.number}</b>
-                            <span>{entry.status === 'completed' ? 'منتهي' : 'إلغاء استهلك ورقة'}</span>
-                            <small className="num">{money(entry.fee)}</small>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {captain.previousBooks.length > 0 ? (
-                      <p className="fine">
-                        دفاتر سابقة:{' '}
-                        {captain.previousBooks
-                          .map((book) => `${book.number} (${book.consumed})`)
-                          .join(' · ')}
-                      </p>
-                    ) : null}
-                    <BookOpen
-                      captainId={captain.id}
-                      empty={used === 0}
-                      onOpen={() => {
-                        const result = apply(ordersApi.openBook(captain.id))
-                        if (!result.ok) setNotice({ tone: 'bad', text: result.error })
-                        else setOpenLedger(captain.id)
-                      }}
-                    />
-                  </div>
-                ) : null}
-              </article>
-            )
-          })}
-        </div>
-      </section>
     </section>
   )
 }
@@ -551,27 +459,3 @@ function OrderDetail({
   )
 }
 
-function BookOpen({ captainId, empty, onOpen }: { captainId: string; empty: boolean; onOpen: () => void }) {
-  const [confirm, setConfirm] = useState(false)
-  if (empty) {
-    return <p className="fine">الدفتر فارغ، ولا يُغلق قبل أن تُستهلك ورقة.</p>
-  }
-  if (!confirm) {
-    return (
-      <button type="button" className="btn ghost" data-testid={`open-book-${captainId}`} onClick={() => setConfirm(true)}>
-        فتح دفتر جديد
-      </button>
-    )
-  }
-  return (
-    <div className="confirm">
-      <p>سيُؤرشف استهلاك الدفتر الحالي ويبدأ دفتر جديد من صفر. الإسناد القديم يبقى في سجله.</p>
-      <div className="row-actions">
-        <button type="button" className="btn ghost" onClick={() => setConfirm(false)}>تراجع</button>
-        <button type="button" className="btn primary" data-testid={`confirm-book-${captainId}`} onClick={onOpen}>
-          تأكيد فتح الدفتر
-        </button>
-      </div>
-    </div>
-  )
-}

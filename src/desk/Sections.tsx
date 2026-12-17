@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { money } from '../data'
 import { ACTIVITY, DEBTS, EXPENSES } from './demo'
 import {
@@ -46,10 +47,13 @@ export function SectionView({
 }
 
 function CaptainsSection({ onOpenOrders }: { onOpenOrders: (focus: NonNullable<OrdersFocus>) => void }) {
-  const { state } = useOrders()
+  const ordersApi = useOrders()
+  const { state } = ordersApi
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   return (
     <section className="desk" data-testid="section-captains" aria-label="الكباتن">
       <p className="banner mid">لكل كابتن دفتر مستقل حتى {BOOK_LIMIT} ورقة. فتح دفتر جديد يؤرشف العداد ولا يحصّل الحصة.</p>
+      {notice ? <p className={`banner ${notice.tone}`} role="status">{notice.text}</p> : null}
       <div className="ledger-grid">
         {state.captains.map((captain) => {
           const used = consumedCount(state, captain)
@@ -103,6 +107,14 @@ function CaptainsSection({ onOpenOrders }: { onOpenOrders: (focus: NonNullable<O
               >
                 طلباته
               </button>
+              <BookOpen
+                captainId={captain.id}
+                empty={used === 0}
+                onOpen={() => {
+                  const result = ordersApi.openBook(captain.id)
+                    setNotice({ tone: result.ok ? 'ok' : 'bad', text: result.ok ? result.message : result.error })
+                }}
+              />
             </article>
           )
         })}
@@ -375,6 +387,29 @@ function SettingsSection() {
         </ul>
       </article>
     </section>
+  )
+}
+
+function BookOpen({ captainId, empty, onOpen }: { captainId: string; empty: boolean; onOpen: () => void }) {
+  const [confirm, setConfirm] = useState(false)
+  if (empty) return null
+  if (!confirm) {
+    return (
+      <button type="button" className="btn ghost" data-testid={`open-book-${captainId}`} onClick={() => setConfirm(true)}>
+        فتح دفتر جديد
+      </button>
+    )
+  }
+  return (
+    <div className="confirm">
+      <p>سيُؤرشف استهلاك الدفتر الحالي ويبدأ دفتر جديد من صفر. الإسناد القديم يبقى في سجله.</p>
+      <div className="row-actions">
+        <button type="button" className="btn ghost" onClick={() => setConfirm(false)}>تراجع</button>
+        <button type="button" className="btn primary" data-testid={`confirm-book-${captainId}`} onClick={onOpen}>
+          تأكيد فتح الدفتر
+        </button>
+      </div>
+    </div>
   )
 }
 

@@ -181,7 +181,7 @@ function Home({
     ...full.map((captain) => ({
       title: 'دفتر ممتلئ',
       body: `${captain.name} وصل إلى ${consumedCount(state, captain)} ورقة. الإسناد إليه يتوقف إلا بتجاوز مسجّل.`,
-      go: () => onOpenOrders({ captainId: captain.id, tab: 'assigned' }),
+      go: () => onOpenSection('captains'),
     })),
     ...late.map((order) => ({
       title: 'طلب متأخر',
