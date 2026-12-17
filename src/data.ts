@@ -104,64 +104,7 @@ export const NAV: NavItem[] = [
   },
 ]
 
-export type Stat = { label: string; value: string; detail: string }
-
-export const STATS: Stat[] = [
-  {
-    label: 'طلبات اليوم',
-    value: '48',
-    detail: '12 انتظار · 9 انطلاق · 24 منتهية · 3 ملغاة',
-  },
-  {
-    label: 'أجور التوصيل',
-    value: '1,240,000',
-    detail: 'ل.س للطلبات المنتهية اليوم',
-  },
-  {
-    label: 'حصة المكتب',
-    value: '86,800',
-    detail: 'محصّل 61,000 · متبقي 25,800 ل.س',
-  },
-  {
-    label: 'الإغلاقات',
-    value: '8',
-    detail: '6 مكتملة · 2 قيد المراجعة',
-  },
-]
-
 export const SHORTCUTS = ['إضافة طلب', 'تسجيل دين', 'إغلاق حساب كابتن', 'إضافة مصروف']
-
-export type QueueSeed = {
-  id: string
-  from: string
-  to: string
-  fee: number
-  elapsed: number
-}
-
-export const QUEUE_SEED: QueueSeed[] = [
-  { id: '1038', from: 'المزة', to: 'كفرسوسة', fee: 15000, elapsed: 16 * 60 + 40 },
-  { id: '1041', from: 'باب توما', to: 'الشعلان', fee: 9500, elapsed: 8 * 60 + 15 },
-  { id: '1042', from: 'حي المالكي', to: 'أبو رمانة', fee: 12000, elapsed: 6 * 60 + 42 },
-  { id: '1044', from: 'الصالحية', to: 'ركن الدين', fee: 8000, elapsed: 2 * 60 + 18 },
-]
-
-export type Alert = { title: string; body: string }
-
-export const ALERTS: Alert[] = [
-  {
-    title: 'دفتر ممتلئ',
-    body: 'وصل أحد الكباتن إلى 150 ورقة. الإسناد إليه متوقف حتى فتح دفتر جديد.',
-  },
-  {
-    title: 'إغلاق ناقص',
-    body: 'كشف قيد المراجعة بمتبقٍ 4,200 ل.س. يُنشأ دين للمكتب عند الاعتماد.',
-  },
-  {
-    title: 'طلب متأخر',
-    body: 'طلب تجاوز 15 دقيقة وما زال بالانتظار. يحتاج قرار المشرف.',
-  },
-]
 
 export const FEATURES = [
   'قائمة انتظار حيّة تُرتّب الأقدم أولاً، ويتبدّل لونها عند 5 و7 و15 دقيقة.',
@@ -190,6 +133,15 @@ export function waitTone(totalSeconds: number) {
     return { key: 'long' as const, label: 'طويل', hint: 'انتظار طويل' }
   }
   return { key: 'late' as const, label: 'متأخر', hint: 'يحتاج تدخلاً' }
+}
+
+export function damascusClock(value: number) {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Damascus',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(value)
 }
 
 export function damascusNow(date: Date) {

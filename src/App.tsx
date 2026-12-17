@@ -1,30 +1,27 @@
-import { useEffect, useState } from 'react'
-import {
-  ALERTS,
-  FEATURES,
-  NAV,
-  QUEUE_SEED,
-  SHORTCUTS,
-  STATS,
-  damascusNow,
-  money,
-  waitLabel,
-  waitTone,
-  type SectionId,
-} from './data'
+import { useCallback, useEffect, useState } from 'react'
+import { FEATURES, NAV, SHORTCUTS, damascusNow, money, waitLabel, waitTone, type SectionId } from './data'
 import { Icon } from './icons'
+import { OrdersPage, type OrdersFocus } from './orders/OrdersPage'
+import { consumedCount, elapsedSeconds, isFull, officeShare, ordersByStatus } from './orders/logic'
+import { OrdersProvider, useOrders } from './orders/store'
 
 export default function App() {
+  return (
+    <OrdersProvider>
+      <Shell />
+    </OrdersProvider>
+  )
+}
+
+function Shell() {
   const [section, setSection] = useState<SectionId>('home')
   const [welcome, setWelcome] = useState(true)
   const [now, setNow] = useState(() => new Date())
-  const [tick, setTick] = useState(0)
+  const [focus, setFocus] = useState<OrdersFocus>(null)
+  const clearFocus = useCallback(() => setFocus(null), [])
 
   useEffect(() => {
-    const id = window.setInterval(() => {
-      setNow(new Date())
-      setTick((value) => value + 1)
-    }, 1000)
+    const id = window.setInterval(() => setNow(new Date()), 1000)
     return () => window.clearInterval(id)
   }, [])
 
@@ -42,6 +39,16 @@ export default function App() {
   function openSection(id: SectionId) {
     setSection(id)
     setWelcome(false)
+  }
+
+  function openOrder(orderNumber: number) {
+    setFocus({ orderNumber })
+    openSection('orders')
+  }
+
+  function composeOrder() {
+    setFocus({ compose: true })
+    openSection('orders')
   }
 
   return (
@@ -74,6 +81,7 @@ export default function App() {
                 type="button"
                 className={item.id === section ? 'nav-item active' : 'nav-item'}
                 aria-current={item.id === section ? 'page' : undefined}
+                data-testid={`nav-${item.id}`}
                 onClick={() => openSection(item.id)}
               >
                 <span>{item.label}</span>
@@ -107,7 +115,14 @@ export default function App() {
           </header>
 
           {section === 'home' ? (
-            <Home progress={clock.progress} tick={tick} />
+            <Home
+              progress={clock.progress}
+              now={now.getTime()}
+              onOpenOrder={openOrder}
+              onCompose={composeOrder}
+            />
+          ) : section === 'orders' ? (
+            <OrdersPage now={now.getTime()} focus={focus} onFocusHandled={clearFocus} />
           ) : (
             <section className="placeholder glass">
               <p className="eyebrow">القسم التالي في خارطة المنتج</p>
@@ -122,21 +137,67 @@ export default function App() {
         </main>
       </div>
 
-      {welcome ? (
-        <Welcome
-          onEnter={() => setWelcome(false)}
-          onClose={() => setWelcome(false)}
-        />
-      ) : null}
+      {welcome ? <Welcome onEnter={() => setWelcome(false)} onClose={() => setWelcome(false)} /> : null}
     </div>
   )
 }
 
-function Home({ progress, tick }: { progress: number; tick: number }) {
+function Home({
+  progress,
+  now,
+  onOpenOrder,
+  onCompose,
+}: {
+  progress: number
+  now: number
+  onOpenOrder: (orderNumber: number) => void
+  onCompose: () => void
+}) {
+  const { state } = useOrders()
   const [hint, setHint] = useState('')
-  const queue = [...QUEUE_SEED]
-    .map((order) => ({ ...order, elapsed: order.elapsed + tick }))
-    .sort((a, b) => b.elapsed - a.elapsed)
+  const waiting = ordersByStatus(state, 'waiting')
+  const assigned = ordersByStatus(state, 'assigned')
+  const completed = ordersByStatus(state, 'completed')
+  const cancelled = ordersByStatus(state, 'cancelled')
+  const fees = completed.reduce((sum, order) => sum + order.fee, 0)
+  const share = completed.reduce((sum, order) => sum + officeShare(order.fee), 0)
+  const full = state.captains.filter((captain) => captain.active && isFull(state, captain))
+  const late = waiting.filter((order) => elapsedSeconds(order, now) > 15 * 60)
+  const preview = waiting.slice(0, 4)
+
+  const alerts = [
+    ...full.map((captain) => ({
+      title: 'دفتر ممتلئ',
+      body: `${captain.name} وصل إلى ${consumedCount(state, captain)} ورقة. الإسناد إليه يتوقف إلا بتجاوز مسجّل.`,
+    })),
+    ...late.map((order) => ({
+      title: 'طلب متأخر',
+      body: `الطلب #${order.number} تجاوز 15 دقيقة وما زال بالانتظار. يحتاج قرار المشرف.`,
+    })),
+  ]
+
+  const stats = [
+    {
+      label: 'طلبات اليوم',
+      value: String(state.orders.length),
+      detail: `${waiting.length} انتظار · ${assigned.length} انطلاق · ${completed.length} منتهية · ${cancelled.length} ملغاة`,
+    },
+    {
+      label: 'أجور التوصيل',
+      value: money(fees).replace(' ل.س', ''),
+      detail: 'ل.س للطلبات المنتهية. الحصة لم تُحصَّل بعد.',
+    },
+    {
+      label: 'حصة المكتب',
+      value: money(share).replace(' ل.س', ''),
+      detail: 'مستحقة عند إغلاق اليوم، وليست تحصيلاً.',
+    },
+    {
+      label: 'دفاتر ممتلئة',
+      value: String(full.length),
+      detail: full.length ? full.map((captain) => captain.name).join(' · ') : 'لا كابتن نشط على الحد',
+    },
+  ]
 
   return (
     <>
@@ -151,7 +212,7 @@ function Home({ progress, tick }: { progress: number; tick: number }) {
       </section>
 
       <section className="stats" aria-label="مؤشرات اليوم">
-        {STATS.map((stat) => (
+        {stats.map((stat) => (
           <article key={stat.label} className="stat glass">
             <p>{stat.label}</p>
             <strong className="num">{stat.value}</strong>
@@ -166,7 +227,10 @@ function Home({ progress, tick }: { progress: number; tick: number }) {
             key={label}
             type="button"
             className="chip action"
-            onClick={() => setHint(`«${label}» يصل مع أقسام التشغيل في المرحلة التالية.`)}
+            onClick={() => {
+              if (label === 'إضافة طلب') onCompose()
+              else setHint(`«${label}» يصل مع أقسام التشغيل في المرحلة التالية.`)
+            }}
           >
             {label}
           </button>
@@ -178,46 +242,63 @@ function Home({ progress, tick }: { progress: number; tick: number }) {
         <article className="panel glass">
           <header>
             <h2>قائمة الانتظار</h2>
-            <span>الأقدم أولاً</span>
+            <button type="button" className="text-link" onClick={() => onOpenOrder(waiting[0]?.number ?? 0)}>
+              {waiting.length > preview.length ? `الكل ${waiting.length}` : 'الطلبات'}
+            </button>
           </header>
-          <ul>
-            {queue.map((order) => {
-              const tone = waitTone(order.elapsed)
-              return (
-                <li key={order.id}>
-                  <div>
-                    <b className="num">#{order.id}</b>
-                    <span>
-                      من {order.from} إلى {order.to}
-                    </span>
-                    <small className="num">{money(order.fee)}</small>
-                  </div>
-                  <div className={`badge ${tone.key}`}>
-                    <strong>
-                      {tone.label}
-                      {tone.key === 'late' ? ' ؟' : ''}
-                    </strong>
-                    <time className="num">{waitLabel(order.elapsed)}</time>
-                    <em>{tone.hint}</em>
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
+          {preview.length === 0 ? (
+            <p className="empty">لا طلبات بالانتظار.</p>
+          ) : (
+            <ul>
+              {preview.map((order) => {
+                const tone = waitTone(elapsedSeconds(order, now))
+                return (
+                  <li key={order.number}>
+                    <button
+                      type="button"
+                      className="queue-link"
+                      data-testid={`queue-${order.number}`}
+                      onClick={() => onOpenOrder(order.number)}
+                    >
+                      <div>
+                        <b className="num">#{order.number}</b>
+                        <span>
+                          من {order.pickup} إلى {order.dropoff}
+                        </span>
+                        <small className="num">{money(order.fee)}</small>
+                      </div>
+                      <div className={`badge ${tone.key}`}>
+                        <strong>
+                          {tone.label}
+                          {tone.key === 'late' ? ' ؟' : ''}
+                        </strong>
+                        <time className="num">{waitLabel(elapsedSeconds(order, now))}</time>
+                        <em>{tone.hint}</em>
+                      </div>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
         </article>
 
         <article className="panel glass alerts">
           <header>
             <h2>تنبيهات</h2>
           </header>
-          <ul>
-            {ALERTS.map((alert) => (
-              <li key={alert.title}>
-                <strong>{alert.title}</strong>
-                <p>{alert.body}</p>
-              </li>
-            ))}
-          </ul>
+          {alerts.length === 0 ? (
+            <p className="empty">لا تنبيهات عاجلة الآن.</p>
+          ) : (
+            <ul>
+              {alerts.map((alert) => (
+                <li key={alert.body}>
+                  <strong>{alert.title}</strong>
+                  <p>{alert.body}</p>
+                </li>
+              ))}
+            </ul>
+          )}
         </article>
       </section>
     </>
@@ -227,12 +308,7 @@ function Home({ progress, tick }: { progress: number; tick: number }) {
 function Welcome({ onEnter, onClose }: { onEnter: () => void; onClose: () => void }) {
   return (
     <div className="scrim">
-      <section
-        className="modal glass"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="welcome-title"
-      >
+      <section className="modal glass" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
         <header className="modal-head">
           <button type="button" className="icon-btn" onClick={onClose} aria-label="إغلاق">
             <Icon name="close" />
@@ -265,10 +341,10 @@ function Welcome({ onEnter, onClose }: { onEnter: () => void; onClose: () => voi
         </p>
 
         <div className="modal-actions">
-          <button type="button" className="btn ghost" onClick={onClose}>
+          <button type="button" className="btn ghost" data-testid="welcome-later" onClick={onClose}>
             لاحقاً
           </button>
-          <button type="button" className="btn primary" onClick={onEnter}>
+          <button type="button" className="btn primary" data-testid="welcome-enter" onClick={onEnter}>
             ادخل إلى الرئيسية
           </button>
         </div>
