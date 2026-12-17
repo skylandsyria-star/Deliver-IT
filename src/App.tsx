@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { FEATURES, NAV, SHORTCUTS, damascusNow, money, waitLabel, waitTone, type SectionId } from './data'
 import { Icon } from './icons'
 import { SectionView } from './desk/Sections'
@@ -19,7 +19,6 @@ function Shell() {
   const [welcome, setWelcome] = useState(true)
   const [now, setNow] = useState(() => new Date())
   const [focus, setFocus] = useState<OrdersFocus>(null)
-  const clearFocus = useCallback(() => setFocus(null), [])
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 1000)
@@ -40,16 +39,21 @@ function Shell() {
   function openSection(id: SectionId) {
     setSection(id)
     setWelcome(false)
+    if (id !== 'orders') setFocus(null)
+  }
+
+  function openOrders(next: NonNullable<OrdersFocus>) {
+    setFocus(next)
+    setSection('orders')
+    setWelcome(false)
   }
 
   function openOrder(orderNumber: number) {
-    setFocus({ orderNumber })
-    openSection('orders')
+    openOrders({ orderNumber })
   }
 
   function composeOrder() {
-    setFocus({ compose: true })
-    openSection('orders')
+    openOrders({ compose: true })
   }
 
   function openShortcut(label: string) {
@@ -90,7 +94,7 @@ function Shell() {
                 className={item.id === section ? 'nav-item active' : 'nav-item'}
                 aria-current={item.id === section ? 'page' : undefined}
                 data-testid={`nav-${item.id}`}
-                onClick={() => openSection(item.id)}
+                onClick={() => (item.id === 'orders' ? openOrders({ tab: 'waiting' }) : openSection(item.id))}
               >
                 <span>{item.label}</span>
                 <Icon name={item.icon} />
@@ -127,13 +131,15 @@ function Shell() {
               progress={clock.progress}
               now={now.getTime()}
               onOpenOrder={openOrder}
+              onOpenOrders={openOrders}
+              onOpenSection={openSection}
               onCompose={composeOrder}
               onShortcut={openShortcut}
             />
           ) : section === 'orders' ? (
-            <OrdersPage now={now.getTime()} focus={focus} onFocusHandled={clearFocus} />
+            <OrdersPage now={now.getTime()} focus={focus} />
           ) : (
-            <SectionView section={section} />
+            <SectionView section={section} onOpenOrders={openOrders} />
           )}
         </main>
       </div>
@@ -147,12 +153,16 @@ function Home({
   progress,
   now,
   onOpenOrder,
+  onOpenOrders,
+  onOpenSection,
   onCompose,
   onShortcut,
 }: {
   progress: number
   now: number
   onOpenOrder: (orderNumber: number) => void
+  onOpenOrders: (focus: NonNullable<OrdersFocus>) => void
+  onOpenSection: (id: SectionId) => void
   onCompose: () => void
   onShortcut: (label: string) => void
 }) {
@@ -171,33 +181,43 @@ function Home({
     ...full.map((captain) => ({
       title: 'دفتر ممتلئ',
       body: `${captain.name} وصل إلى ${consumedCount(state, captain)} ورقة. الإسناد إليه يتوقف إلا بتجاوز مسجّل.`,
+      go: () => onOpenOrders({ captainId: captain.id, tab: 'assigned' }),
     })),
     ...late.map((order) => ({
       title: 'طلب متأخر',
       body: `الطلب #${order.number} تجاوز 15 دقيقة وما زال بالانتظار. يحتاج قرار المشرف.`,
+      go: () => onOpenOrder(order.number),
     })),
   ]
 
   const stats = [
     {
+      id: 'orders',
       label: 'طلبات اليوم',
       value: String(state.orders.length),
       detail: `${waiting.length} انتظار · ${assigned.length} انطلاق · ${completed.length} منتهية · ${cancelled.length} ملغاة`,
+      go: () => onOpenOrders({ tab: 'waiting' }),
     },
     {
+      id: 'fees',
       label: 'أجور التوصيل',
       value: money(fees).replace(' ل.س', ''),
       detail: 'ل.س للطلبات المنتهية. الحصة لم تُحصَّل بعد.',
+      go: () => onOpenOrders({ tab: 'completed' }),
     },
     {
+      id: 'share',
       label: 'حصة المكتب',
       value: money(share).replace(' ل.س', ''),
       detail: 'مستحقة عند إغلاق اليوم، وليست تحصيلاً.',
+      go: () => onOpenSection('collection'),
     },
     {
+      id: 'books',
       label: 'دفاتر ممتلئة',
       value: String(full.length),
       detail: full.length ? full.map((captain) => captain.name).join(' · ') : 'لا كابتن نشط على الحد',
+      go: () => onOpenSection('captains'),
     },
   ]
 
@@ -215,11 +235,11 @@ function Home({
 
       <section className="stats" aria-label="مؤشرات اليوم">
         {stats.map((stat) => (
-          <article key={stat.label} className="stat glass">
+          <button key={stat.id} type="button" className="stat glass" data-testid={`stat-${stat.id}`} onClick={stat.go}>
             <p>{stat.label}</p>
             <strong className="num">{stat.value}</strong>
             <small>{stat.detail}</small>
-          </article>
+          </button>
         ))}
       </section>
 
@@ -240,8 +260,8 @@ function Home({
         <article className="panel glass">
           <header>
             <h2>قائمة الانتظار</h2>
-            <button type="button" className="text-link" onClick={() => onOpenOrder(waiting[0]?.number ?? 0)}>
-              {waiting.length > preview.length ? `الكل ${waiting.length}` : 'الطلبات'}
+            <button type="button" className="btn ghost" data-testid="open-queue" onClick={() => onOpenOrders({ tab: 'waiting' })}>
+              {waiting.length > preview.length ? `الكل ${waiting.length}` : 'قائمة الانتظار'}
             </button>
           </header>
           {preview.length === 0 ? (
@@ -291,8 +311,12 @@ function Home({
             <ul>
               {alerts.map((alert) => (
                 <li key={alert.body}>
-                  <strong>{alert.title}</strong>
-                  <p>{alert.body}</p>
+                  <button type="button" className="row-link" onClick={alert.go}>
+                    <span>
+                      <strong>{alert.title}</strong>
+                      <p>{alert.body}</p>
+                    </span>
+                  </button>
                 </li>
               ))}
             </ul>

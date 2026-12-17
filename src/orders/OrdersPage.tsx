@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { damascusClock, money, waitLabel, waitTone } from '../data'
 import {
   STATUS_LABEL,
@@ -19,17 +19,15 @@ import { useOrders } from './store'
 
 const TABS: OrderStatus[] = ['waiting', 'assigned', 'completed', 'cancelled']
 
-export type OrdersFocus = { orderNumber?: number; compose?: boolean } | null
+export type OrdersFocus = {
+  orderNumber?: number
+  compose?: boolean
+  tab?: OrderStatus
+  query?: string
+  captainId?: string
+} | null
 
-export function OrdersPage({
-  now,
-  focus,
-  onFocusHandled,
-}: {
-  now: number
-  focus: OrdersFocus
-  onFocusHandled: () => void
-}) {
+export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) {
   const ordersApi = useOrders()
   const { state } = ordersApi
   const [tab, setTab] = useState<OrderStatus>('waiting')
@@ -38,26 +36,33 @@ export function OrdersPage({
   const [compose, setCompose] = useState(false)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   const [openLedger, setOpenLedger] = useState<string | null>('mazzeh')
+  const [seenFocus, setSeenFocus] = useState<OrdersFocus>(null)
 
-  useEffect(() => {
-    if (!focus) return
-    if (focus.compose) {
-      setCompose(true)
-      setTab('waiting')
-      setNotice(null)
-    } else if (focus.orderNumber) {
-      const order = findOrder(state, focus.orderNumber)
-      if (order) {
+  if (focus !== seenFocus) {
+    setSeenFocus(focus)
+    if (focus) {
+      if (focus.query != null) setQuery(focus.query)
+      else setQuery('')
+      if (focus.captainId) setOpenLedger(focus.captainId)
+      if (focus.compose) {
+        setCompose(true)
+        setTab('waiting')
+        setNotice(null)
+      } else if (focus.orderNumber) {
+        const order = findOrder(state, focus.orderNumber)
+        if (order) {
+          setCompose(false)
+          setTab(order.status)
+          setSelected(order.number)
+          setNotice(null)
+        }
+      } else if (focus.tab) {
         setCompose(false)
-        setTab(order.status)
-        setSelected(order.number)
+        setTab(focus.tab)
         setNotice(null)
       }
     }
-    onFocusHandled()
-    // Read the store at the moment of navigation. Later order edits must not replay this.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focus, onFocusHandled])
+  }
 
   function apply(result: Result) {
     if (!result.ok) return result

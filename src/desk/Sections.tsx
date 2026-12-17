@@ -12,6 +12,7 @@ import {
   type OrderStatus,
 } from '../orders/logic'
 import { useOrders } from '../orders/store'
+import type { OrdersFocus } from '../orders/OrdersPage'
 import type { SectionId } from '../data'
 
 const PLACES = [
@@ -27,18 +28,24 @@ const PLACES = [
   'مفرق الدوير',
 ]
 
-export function SectionView({ section }: { section: SectionId }) {
-  if (section === 'captains') return <CaptainsSection />
-  if (section === 'customers') return <CustomersSection />
-  if (section === 'collection') return <CollectionSection />
-  if (section === 'debts') return <DebtsSection />
+export function SectionView({
+  section,
+  onOpenOrders,
+}: {
+  section: SectionId
+  onOpenOrders: (focus: NonNullable<OrdersFocus>) => void
+}) {
+  if (section === 'captains') return <CaptainsSection onOpenOrders={onOpenOrders} />
+  if (section === 'customers') return <CustomersSection onOpenOrders={onOpenOrders} />
+  if (section === 'collection') return <CollectionSection onOpenOrders={onOpenOrders} />
+  if (section === 'debts') return <DebtsSection onOpenOrders={onOpenOrders} />
   if (section === 'expenses') return <ExpensesSection />
   if (section === 'activity') return <ActivitySection />
-  if (section === 'reports') return <ReportsSection />
+  if (section === 'reports') return <ReportsSection onOpenOrders={onOpenOrders} />
   return <SettingsSection />
 }
 
-function CaptainsSection() {
+function CaptainsSection({ onOpenOrders }: { onOpenOrders: (focus: NonNullable<OrdersFocus>) => void }) {
   const { state } = useOrders()
   return (
     <section className="desk" data-testid="section-captains" aria-label="الكباتن">
@@ -85,6 +92,17 @@ function CaptainsSection() {
                   دفاتر سابقة: {captain.previousBooks.map((book) => `${book.number} (${book.consumed})`).join(' · ')}
                 </p>
               ) : null}
+              <button
+                type="button"
+                className="btn ghost"
+                data-testid={`captain-orders-${captain.id}`}
+                onClick={() => {
+                  const latest = latestFor(state, (order) => order.captainId === captain.id)
+                  onOpenOrders(latest ? { orderNumber: latest.number, captainId: captain.id } : { captainId: captain.id, tab: 'assigned' })
+                }}
+              >
+                طلباته
+              </button>
             </article>
           )
         })}
@@ -93,7 +111,7 @@ function CaptainsSection() {
   )
 }
 
-function CustomersSection() {
+function CustomersSection({ onOpenOrders }: { onOpenOrders: (focus: NonNullable<OrdersFocus>) => void }) {
   const { state } = useOrders()
   const customers = customersOf(state)
   return (
@@ -109,6 +127,17 @@ function CustomersSection() {
               <p>{customer.places.join(' · ')}</p>
               <p className="fine">{customer.count} طلبات · آخرها {STATUS_LABEL[customer.last]}</p>
               <p className="fine">{debt ? `دين للمكتب ${money(debt.amount - debt.settled)}` : 'لا دين مسجّل'}</p>
+              <button
+                type="button"
+                className="btn ghost"
+                data-testid={`customer-orders-${customer.phone}`}
+                onClick={() => {
+                  const latest = latestFor(state, (order) => order.phone === customer.phone)
+                  onOpenOrders(latest ? { orderNumber: latest.number, query: customer.phone } : { query: customer.phone, tab: 'waiting' })
+                }}
+              >
+                طلباته
+              </button>
             </article>
           )
         })}
@@ -117,7 +146,7 @@ function CustomersSection() {
   )
 }
 
-function CollectionSection() {
+function CollectionSection({ onOpenOrders }: { onOpenOrders: (focus: NonNullable<OrdersFocus>) => void }) {
   const { state } = useOrders()
   const completed = state.orders.filter((order) => order.status === 'completed')
   const fees = completed.reduce((sum, order) => sum + order.fee, 0)
@@ -125,11 +154,11 @@ function CollectionSection() {
   return (
     <section className="desk" data-testid="section-collection" aria-label="التحصيل">
       <div className="stats">
-        <article className="stat glass">
+        <button type="button" className="stat glass" data-testid="collect-fees" onClick={() => onOpenOrders({ tab: 'completed' })}>
           <p>أجور منتهية</p>
           <strong className="num">{money(fees).replace(' ل.س', '')}</strong>
           <small>ل.س من أجرة التوصيل فقط</small>
-        </article>
+        </button>
         <article className="stat glass">
           <p>حصة المكتب</p>
           <strong className="num">{money(share).replace(' ل.س', '')}</strong>
@@ -156,6 +185,17 @@ function CollectionSection() {
                   <strong className="num">{money(captainShare)}</strong>
                   <small className="num">من {money(captainFees)}</small>
                 </div>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  data-testid={`collect-${captain.id}`}
+                  onClick={() => {
+                    const latest = latestFor(state, (order) => order.captainId === captain.id && order.status === 'completed')
+                    onOpenOrders(latest ? { orderNumber: latest.number } : { tab: 'completed', captainId: captain.id })
+                  }}
+                >
+                  طلباته
+                </button>
               </li>
             )
           })}
@@ -165,7 +205,8 @@ function CollectionSection() {
   )
 }
 
-function DebtsSection() {
+function DebtsSection({ onOpenOrders }: { onOpenOrders: (focus: NonNullable<OrdersFocus>) => void }) {
+  const { state } = useOrders()
   return (
     <section className="desk" data-testid="section-debts" aria-label="الديون">
       <p className="banner mid">تسديد الدين يسوي رصيداً قائماً ولا يُنشئ إيراداً جديداً.</p>
@@ -182,6 +223,19 @@ function DebtsSection() {
                 <strong className="num">{money(debt.amount - debt.settled)}</strong>
                 <small>{debt.status} · الأصل {money(debt.amount)}</small>
               </div>
+              {state.orders.some((order) => order.phone === debt.phone) ? (
+                <button
+                  type="button"
+                  className="btn ghost"
+                  data-testid={`debt-${debt.id}`}
+                  onClick={() => {
+                    const latest = latestFor(state, (order) => order.phone === debt.phone)
+                    if (latest) onOpenOrders({ orderNumber: latest.number, query: debt.phone })
+                  }}
+                >
+                  طلب العميل
+                </button>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -247,7 +301,7 @@ function ActivitySection() {
   )
 }
 
-function ReportsSection() {
+function ReportsSection({ onOpenOrders }: { onOpenOrders: (focus: NonNullable<OrdersFocus>) => void }) {
   const { state } = useOrders()
   const counts = (['waiting', 'assigned', 'completed', 'cancelled'] as OrderStatus[]).map((status) => ({
     status,
@@ -263,8 +317,10 @@ function ReportsSection() {
         <ul>
           {counts.map((row) => (
             <li key={row.status}>
-              <b>{STATUS_LABEL[row.status]}</b>
-              <strong className="num">{row.count}</strong>
+              <button type="button" className="row-link" data-testid={`report-${row.status}`} onClick={() => onOpenOrders({ tab: row.status })}>
+                <b>{STATUS_LABEL[row.status]}</b>
+                <strong className="num">{row.count}</strong>
+              </button>
             </li>
           ))}
         </ul>
@@ -278,8 +334,17 @@ function ReportsSection() {
             const count = state.orders.filter((order) => order.pickup === place || order.dropoff === place).length
             return (
               <li key={place}>
-                <span>{place}</span>
-                <strong className="num">{count}</strong>
+                <button
+                  type="button"
+                  className="row-link"
+                  onClick={() => {
+                    const latest = latestFor(state, (order) => order.pickup === place || order.dropoff === place)
+                    onOpenOrders(latest ? { orderNumber: latest.number, query: place } : { query: place, tab: 'waiting' })
+                  }}
+                >
+                  <span>{place}</span>
+                  <strong className="num">{count}</strong>
+                </button>
               </li>
             )
           })}
@@ -311,6 +376,12 @@ function SettingsSection() {
       </article>
     </section>
   )
+}
+
+function latestFor(state: OfficeState, match: (order: OfficeState['orders'][number]) => boolean) {
+  return state.orders
+    .filter(match)
+    .sort((a, b) => (b.closedAt ?? b.assignedAt ?? b.registeredAt) - (a.closedAt ?? a.assignedAt ?? a.registeredAt))[0]
 }
 
 function customersOf(state: OfficeState) {
