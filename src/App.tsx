@@ -93,7 +93,7 @@ function Shell() {
           <div className="profile glass-soft">
             <span className="live"><i /> متصل</span>
             <strong>المشرف</strong>
-            <small>شركة النموذج · فرع المزة</small>
+            <small>شركة النموذج · فرع طرطوس</small>
           </div>
         </aside>
 
@@ -102,7 +102,7 @@ function Shell() {
             <div>
               <p className="eyebrow">مساء الخير</p>
               <h1>{section === 'home' ? 'تشغيل اليوم' : current.label}</h1>
-              <p className="sub">شركة النموذج · فرع المزة · {clock.dateLabel}</p>
+              <p className="sub">شركة النموذج · فرع طرطوس · {clock.dateLabel}</p>
             </div>
             <div className="top-actions">
               <button type="button" className="chip" onClick={() => setWelcome(true)}>

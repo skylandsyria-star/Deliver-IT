@@ -37,7 +37,7 @@ export type Captain = {
 }
 
 export type OfficeState = {
-  version: 1
+  version: 2
   nextNumber: number
   captains: Captain[]
   orders: Order[]

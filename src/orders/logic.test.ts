@@ -83,7 +83,7 @@ assert.equal(cancelled?.bookNumber, null)
 
 const created = tryCreate(
   state,
-  { customerName: 'عميل جديد', phone: '0933111999', pickup: 'المزة', dropoff: 'الشعلان', fee: '14000' },
+  { customerName: 'عميل جديد', phone: '0933111999', pickup: 'طرطوس', dropoff: 'كورنيش', fee: '16000' },
   now + 5000,
 )
 assert.equal(created.ok, true)
@@ -95,14 +95,14 @@ assert.equal(state.orders.filter((order) => order.number === 1046).length, 1)
 
 const reused = tryCreate(
   state,
-  { customerName: 'عميل آخر', phone: '0933111888', pickup: 'باب توما', dropoff: 'المزة', fee: '5000' },
+  { customerName: 'عميل آخر', phone: '0933111888', pickup: 'الحمرات', dropoff: 'البورتو', fee: '18000' },
   now + 6000,
 )
 assert.equal(reused.ok, true)
 if (!reused.ok) throw new Error('second')
 assert.equal(reused.orderNumber, 1047)
 
-const badPhone = tryCreate(state, { customerName: 'عميل', phone: '123', pickup: 'المزة', dropoff: 'الشعلان', fee: '1000' }, now)
+const badPhone = tryCreate(state, { customerName: 'عميل', phone: '123', pickup: 'طرطوس', dropoff: 'الشيخ سعد', fee: '15000' }, now)
 assert.equal(badPhone.ok, false)
 
 const opened = tryOpenBook(state, 'mazzeh', now + 7000)

@@ -18,7 +18,7 @@ function loadState(): OfficeState {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return createSeed()
     const parsed = JSON.parse(raw) as OfficeState
-    if (parsed?.version !== 1 || !Array.isArray(parsed.orders) || !Array.isArray(parsed.captains)) {
+    if (parsed?.version !== 2 || !Array.isArray(parsed.orders) || !Array.isArray(parsed.captains)) {
       return createSeed()
     }
     return parsed
