@@ -1,7 +1,7 @@
 import type { ActivityLog, Debt, Expense, OfficeSettings } from '../orders/logic'
 
 export const SETTINGS: OfficeSettings = {
-  branch: 'شركة النموذج · فرع طرطوس',
+  branch: 'شركة النموذج · مكتب طرطوس',
 }
 
 export const DEBTS: Debt[] = [
@@ -38,7 +38,7 @@ export const DEBTS: Debt[] = [
 ]
 
 export const EXPENSES: Expense[] = [
-  { id: 'fuel', category: 'وقود', place: 'الكراج القديم', amount: 18000, note: 'تعبئة دراجات الفرع', at: 0 },
+  { id: 'fuel', category: 'وقود', place: 'الكراج القديم', amount: 18000, note: 'تعبئة دراجات المكتب', at: 0 },
   { id: 'phone', category: 'اتصالات', place: 'طرطوس', amount: 7000, note: 'خطوط الكباتن', at: 0 },
   { id: 'service', category: 'صيانة', place: 'كراج جديد', amount: 12000, note: 'إطار دراجة الكورنيش', at: 0 },
 ]

@@ -1,9 +1,12 @@
+import { currentPolicy, operatingProgress } from './company/policy'
+
 export type SectionId =
   | 'home'
   | 'orders'
   | 'captains'
   | 'customers'
   | 'collection'
+  | 'inventory'
   | 'debts'
   | 'expenses'
   | 'activity'
@@ -16,6 +19,7 @@ export type IconName =
   | 'captains'
   | 'customers'
   | 'collection'
+  | 'inventory'
   | 'debts'
   | 'expenses'
   | 'activity'
@@ -51,7 +55,7 @@ export const NAV: NavItem[] = [
     label: 'الكباتن',
     icon: 'captains',
     purpose: 'ملفات الكباتن ودفاتر الفواتير وطلباتهم وكشوف الإغلاق.',
-    note: 'لكل كابتن دفتر مستقل، والحد الافتراضي 150 فاتورة.',
+    note: 'لكل كابتن دفتر مستقل، وحد الورق يحدده مدير الشركة.',
   },
   {
     id: 'customers',
@@ -64,8 +68,15 @@ export const NAV: NavItem[] = [
     id: 'collection',
     label: 'التحصيل',
     icon: 'collection',
-    purpose: 'حصة المكتب من الكباتن، وإغلاقات اليوم، والذمم المستحقة.',
+    purpose: 'حصة المكتب من الكباتن، والدفعات، والذمم المستحقة.',
     note: 'تُحسب الحصة من أجرة التوصيل فقط، وعلى الطلبات المنتهية.',
+  },
+  {
+    id: 'inventory',
+    label: 'جرد اليوم',
+    icon: 'inventory',
+    purpose: 'جرد الطلبات والكباتن والديون، ثم إغلاق يوم المكتب.',
+    note: 'بعد الإغلاق تنتقل طلبات اليوم للأرشيف، والباقي يبقى ظاهراً.',
   },
   {
     id: 'debts',
@@ -93,13 +104,13 @@ export const NAV: NavItem[] = [
     label: 'التقارير والجرد',
     icon: 'reports',
     purpose: 'تقارير تشغيلية ومالية وفترات المقارنة والتصدير.',
-    note: 'اليوم التشغيلي يبدأ عند منتصف الليل وينتهي عند منتصف الليل.',
+    note: 'اليوم التشغيلي يتبع الساعات التي يحددها مدير الشركة.',
   },
   {
     id: 'settings',
     label: 'الإعدادات',
     icon: 'settings',
-    purpose: 'المستخدمون والفروع والعمولات والدفاتر والمظهر.',
+    purpose: 'اسم المكتب والعملة والعمولة والدفاتر.',
     note: 'العملة الأساسية: الليرة السورية.',
   },
 ]
@@ -113,6 +124,11 @@ export const FEATURES = [
 ]
 
 export function money(value: number) {
+  const policy = currentPolicy()
+  if (policy.currency === 'USD' && policy.dollarRate > 0) {
+    const dollars = value / policy.dollarRate
+    return `${new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(dollars)} $`
+  }
   return `${new Intl.NumberFormat('en-US').format(value)} ل.س`
 }
 
@@ -180,14 +196,7 @@ export function damascusNow(date: Date) {
     hourCycle: 'h23',
   }).format(date)
   const hour = damascusHour(date)
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Damascus',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(date)
-  const minute = Number(parts.find((part) => part.type === 'minute')?.value ?? '0')
-  const progress = Math.min(100, Math.round(((hour * 60 + minute) / (24 * 60)) * 100))
+  const progress = operatingProgress(date.getTime())
   return { dateLabel, clock, progress, hour }
 }
 

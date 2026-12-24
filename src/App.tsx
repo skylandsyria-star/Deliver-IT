@@ -1,17 +1,31 @@
 import { useEffect, useState } from 'react'
-import { FEATURES, NAV, SHORTCUTS, damascusGreeting, damascusNow, damascusYmd, money, waitLabel, waitTone, type DeskFocus, type SectionId } from './data'
+import { FEATURES, NAV, SHORTCUTS, damascusGreeting, damascusNow, money, waitLabel, waitTone, type DeskFocus, type SectionId } from './data'
+import { operatingDayLabel, operatingOpenLabel } from './company/policy'
 import { Icon } from './icons'
 import { SectionView } from './desk/Sections'
 import { OrdersPage, type OrdersFocus } from './orders/OrdersPage'
-import { captainBalance, elapsedSeconds, isFull, officeProfit, officeShare, ordersByStatus } from './orders/logic'
+import { captainBalance, currentCycleOrders, elapsedSeconds, isFull, officeProfit, officeShare, ordersByStatus } from './orders/logic'
 import { OrdersProvider, useOrders } from './orders/store'
+import { Gate } from './company/Gate'
+import { ManagerApp } from './company/ManagerApp'
+import { officeLabel } from './company/model'
+import { CompanyProvider, useCompany } from './company/store'
 
 export default function App() {
   return (
     <OrdersProvider>
-      <Shell />
+      <CompanyProvider>
+        <Root />
+      </CompanyProvider>
     </OrdersProvider>
   )
+}
+
+function Root() {
+  const { role } = useCompany()
+  if (!role) return <Gate />
+  if (role === 'manager') return <ManagerApp />
+  return <Shell />
 }
 
 function Shell() {
@@ -20,7 +34,8 @@ function Shell() {
   const [now, setNow] = useState(() => new Date())
   const [focus, setFocus] = useState<OrdersFocus>(null)
   const [deskFocus, setDeskFocus] = useState<DeskFocus>(null)
-  const { state } = useOrders()
+  const { company, leave } = useCompany()
+  const office = officeLabel(company)
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 1000)
@@ -109,7 +124,10 @@ function Shell() {
           <div className="profile glass-soft">
             <span className="live"><i /> متصل</span>
             <strong>المشرف</strong>
-            <small>{state.settings.branch}</small>
+            <small>{office}</small>
+            <button type="button" className="btn ghost profile-exit" data-testid="supervisor-leave" onClick={leave}>
+              خروج
+            </button>
           </div>
         </aside>
 
@@ -118,9 +136,12 @@ function Shell() {
             <div>
               <p className="eyebrow">{damascusGreeting(now)}</p>
               <h1>{section === 'home' ? 'تشغيل اليوم' : current.label}</h1>
-              <p className="sub">{state.settings.branch} · {clock.dateLabel}</p>
+              <p className="sub">{office} · {clock.dateLabel}</p>
             </div>
             <div className="top-actions">
+              <button type="button" className="chip" data-testid="supervisor-leave-top" onClick={leave}>
+                خروج
+              </button>
               <button type="button" className="chip" onClick={() => setWelcome(true)}>
                 مرحباً
               </button>
@@ -176,11 +197,10 @@ function Home({
   onShortcut: (label: string) => void
 }) {
   const { state } = useOrders()
-  const today = damascusYmd(now)
-  const todays = state.orders.filter((order) => damascusYmd(order.registeredAt) === today)
+  const todays = currentCycleOrders(state)
   const waiting = ordersByStatus(state, 'waiting')
   const assigned = todays.filter((order) => order.status === 'assigned')
-  const completed = state.orders.filter((order) => order.status === 'completed' && order.closedAt != null && damascusYmd(order.closedAt) === today)
+  const completed = todays.filter((order) => order.status === 'completed' && order.closedAt != null)
   const cancelled = todays.filter((order) => order.status === 'cancelled')
   const fees = completed.reduce((sum, order) => sum + order.fee, 0)
   const share = completed.reduce((sum, order) => sum + officeShare(order.fee), 0)
@@ -238,7 +258,7 @@ function Home({
     <>
       <section className="dayline" aria-label="اليوم التشغيلي">
         <div className="dayline-copy">
-          <span>اليوم التشغيلي مفتوح حتى منتصف الليل</span>
+          <span>{operatingOpenLabel()}</span>
           <b className="num">{progress}%</b>
         </div>
         <div className="track" role="meter" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100} aria-label="مضى من اليوم التشغيلي">
@@ -357,7 +377,7 @@ function Welcome({ onEnter, onClose }: { onEnter: () => void; onClose: () => voi
         <h2 id="welcome-title">مرحباً</h2>
         <p className="lead">أهلاً بك في نظام تشغيل مكاتب التوصيل.</p>
         <p>
-          من هنا يُدار الفرع كله: تسجيل الطلب، انتظاره، إسناده إلى كابتن، ثم إغلاق حساب
+          من هنا يُدار المكتب كله: تسجيل الطلب، انتظاره، إسناده إلى كابتن، ثم إغلاق حساب
           ذلك الكابتن حين ينهي ورديته. المكتب يتابع حصته والديون والمصروفات من شاشة عربية واحدة.
         </p>
 
@@ -372,7 +392,7 @@ function Welcome({ onEnter, onClose }: { onEnter: () => void; onClose: () => voi
 
         <p className="fine">
           ثمن مشتريات الزبون يبقى خارج الحسابات. الكابتن يحصّله بنفسه، والنظام يحسب أجرة التوصيل فقط.
-          اليوم يبدأ عند منتصف الليل وينتهي عند منتصف الليل، بتوقيت دمشق.
+          اليوم التشغيلي {operatingDayLabel()}.
         </p>
 
         <div className="modal-actions">

@@ -1,3 +1,5 @@
+import { currentBookLimit, currentCommission, currentDailyClosePolicy, operatingDayYmd } from '../company/policy'
+
 export const BOOK_LIMIT = 150
 export const OFFICE_PERCENT = 7
 
@@ -38,6 +40,43 @@ export type Captain = {
 
 export type Payment = { id: string; captainId: string; amount: number; at: number }
 
+export type DailyClosePolicy = 'carry' | 'block'
+
+export type CycleCloseCaptain = {
+  captainId: string
+  name: string
+  due: number
+  paid: number
+  carriedIn: number
+  remaining: number
+}
+
+export type CycleCloseDebt = {
+  party: string
+  phone: string
+  remaining: number
+}
+
+export type CycleClose = {
+  id: string
+  operatingDay: string
+  closedAt: number
+  policy: DailyClosePolicy
+  captains: CycleCloseCaptain[]
+  totalDue: number
+  totalPaid: number
+  totalRemaining: number
+  ordersTotal: number
+  ordersWaiting: number
+  ordersAssigned: number
+  ordersCompleted: number
+  ordersCancelled: number
+  fees: number
+  share: number
+  customerDebts: CycleCloseDebt[]
+  orderNumbers: number[]
+}
+
 export type DebtDirection = 'للمكتب' | 'على المكتب'
 
 export type Debt = {
@@ -77,7 +116,7 @@ export type OfficeSettings = {
 }
 
 export type OfficeState = {
-  version: 5
+  version: 6
   nextNumber: number
   captains: Captain[]
   orders: Order[]
@@ -86,6 +125,17 @@ export type OfficeState = {
   expenses: Expense[]
   activity: ActivityLog[]
   settings: OfficeSettings
+  lastClosedAt: number
+  lastClosedDay: string | null
+  carriedByCaptain: Record<string, number>
+  closes: CycleClose[]
+}
+
+export const EMPTY_CYCLE = {
+  lastClosedAt: 0,
+  lastClosedDay: null as string | null,
+  carriedByCaptain: {} as Record<string, number>,
+  closes: [] as CycleClose[],
 }
 
 export type OrderDraft = {
@@ -118,6 +168,11 @@ export type ActivityDraft = {
   detail: string
 }
 
+export type CaptainDraft = {
+  name: string
+  phone: string
+}
+
 export type Ok = { ok: true; state: OfficeState; message: string; orderNumber: number }
 export type Err = { ok: false; error: string }
 export type Result = Ok | Err
@@ -147,25 +202,86 @@ export function consumedCount(state: OfficeState, captain: Captain) {
 }
 
 export function isFull(state: OfficeState, captain: Captain) {
-  return consumedCount(state, captain) >= captain.bookLimit
+  return consumedCount(state, captain) >= currentBookLimit()
 }
 
 export function officeShare(fee: number) {
-  return Math.round((fee * OFFICE_PERCENT) / 100)
+  return Math.round((fee * currentCommission()) / 100)
+}
+
+function paidSinceClose(state: OfficeState, captainId: string) {
+  const closedAt = state.lastClosedAt ?? 0
+  return state.payments
+    .filter((payment) => payment.captainId === captainId && payment.at > closedAt)
+    .reduce((sum, payment) => sum + payment.amount, 0)
 }
 
 export function captainDue(state: OfficeState, captainId: string) {
   return state.orders
-    .filter((order) => order.status === 'completed' && order.captainId === captainId)
+    .filter(
+      (order) =>
+        order.status === 'completed' &&
+        order.captainId === captainId &&
+        order.closedAt != null &&
+        order.closedAt > (state.lastClosedAt ?? 0),
+    )
     .reduce((sum, order) => sum + officeShare(order.fee), 0)
 }
 
 export function captainPaid(state: OfficeState, captainId: string) {
-  return state.payments.filter((payment) => payment.captainId === captainId).reduce((sum, payment) => sum + payment.amount, 0)
+  const carried = state.carriedByCaptain?.[captainId] ?? 0
+  return Math.max(0, paidSinceClose(state, captainId) - carried)
+}
+
+export function captainCarried(state: OfficeState, captainId: string) {
+  return Math.max(0, (state.carriedByCaptain?.[captainId] ?? 0) - paidSinceClose(state, captainId))
 }
 
 export function captainBalance(state: OfficeState, captainId: string) {
-  return Math.max(0, captainDue(state, captainId) - captainPaid(state, captainId))
+  return captainCarried(state, captainId) + Math.max(0, captainDue(state, captainId) - captainPaid(state, captainId))
+}
+
+export function captainCycleStatus(state: OfficeState, captainId: string) {
+  const remaining = captainBalance(state, captainId)
+  const paid = paidSinceClose(state, captainId)
+  if (remaining === 0) return 'مسدّد'
+  if (paid > 0) return 'دفع جزئي'
+  return 'لم يدفع'
+}
+
+export function settlementRows(state: OfficeState): CycleCloseCaptain[] {
+  return state.captains.map((captain) => ({
+    captainId: captain.id,
+    name: captain.name,
+    due: captainDue(state, captain.id),
+    paid: paidSinceClose(state, captain.id),
+    carriedIn: state.carriedByCaptain?.[captain.id] ?? 0,
+    remaining: captainBalance(state, captain.id),
+  }))
+}
+
+export function cycleClosedToday(state: OfficeState, now: number) {
+  return state.lastClosedDay === operatingDayYmd(now)
+}
+
+export function dayInventory(state: OfficeState) {
+  const orders = currentCycleOrders(state)
+  const completed = orders.filter((order) => order.status === 'completed')
+  const fees = completed.reduce((sum, order) => sum + order.fee, 0)
+  return {
+    ordersTotal: orders.length,
+    ordersWaiting: orders.filter((order) => order.status === 'waiting').length,
+    ordersAssigned: orders.filter((order) => order.status === 'assigned').length,
+    ordersCompleted: completed.length,
+    ordersCancelled: orders.filter((order) => order.status === 'cancelled').length,
+    fees,
+    share: completed.reduce((sum, order) => sum + officeShare(order.fee), 0),
+    captains: settlementRows(state),
+    customerDebts: state.debts
+      .filter((debt) => debt.direction === 'للمكتب' && debtRemaining(debt) > 0)
+      .map((debt) => ({ party: debt.party, phone: debt.phone, remaining: debtRemaining(debt) })),
+    orderNumbers: orders.map((order) => order.number),
+  }
 }
 
 export function officeProfit(state: OfficeState) {
@@ -180,13 +296,16 @@ export function tryPay(state: OfficeState, captainId: string, amount: number, no
   if (balance === 0) return { ok: false, error: 'لا يوجد مبلغ مستحق على هذا الكابتن.' }
   if (amount > balance) return { ok: false, error: 'المبلغ أكبر من الباقي على الكابتن.' }
   const left = balance - amount
+  const carried = captainCarried(state, captainId)
   return {
     ok: true,
     orderNumber: 0,
     message:
       left === 0
         ? `سُجّلت دفعة ${amount} ل.س من ${captain.name}. رصيده للمكتب صفر.`
-        : `سُجّلت دفعة ${amount} ل.س من ${captain.name}. الباقي عليه ${left} ل.س.`,
+        : carried > 0
+          ? `سُجّلت دفعة ${amount} ل.س من ${captain.name}. سُدّد الدين السابق أولاً، والباقي عليه ${left} ل.س.`
+          : `سُجّلت دفعة ${amount} ل.س من ${captain.name}. الباقي عليه ${left} ل.س.`,
     state: {
       ...state,
       payments: [...state.payments, { id: `${captainId}-${now}`, captainId, amount, at: now }],
@@ -207,8 +326,18 @@ export function findCaptain(state: OfficeState, captainId: string | null) {
   return state.captains.find((captain) => captain.id === captainId) ?? null
 }
 
+export function orderInCurrentCycle(state: OfficeState, order: Order) {
+  if (order.status === 'waiting' || order.status === 'assigned') return true
+  const stamp = order.closedAt ?? order.registeredAt
+  return stamp > (state.lastClosedAt ?? 0)
+}
+
+export function currentCycleOrders(state: OfficeState) {
+  return state.orders.filter((order) => orderInCurrentCycle(state, order))
+}
+
 export function ordersByStatus(state: OfficeState, status: OrderStatus) {
-  const rows = state.orders.filter((order) => order.status === status)
+  const rows = currentCycleOrders(state).filter((order) => order.status === status)
   if (status === 'waiting') return rows.sort((a, b) => a.registeredAt - b.registeredAt)
   if (status === 'assigned') return rows.sort((a, b) => (a.assignedAt ?? 0) - (b.assignedAt ?? 0))
   return rows.sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))
@@ -512,12 +641,128 @@ export function tryAddActivity(state: OfficeState, draft: ActivityDraft, now: nu
 
 export function tryUpdateSettings(state: OfficeState, branch: string): Result {
   const next = clean(branch)
-  if (next.length < 3) return { ok: false, error: 'اكتب اسم الفرع.' }
+  if (next.length < 3) return { ok: false, error: 'اكتب اسم المكتب.' }
   return {
     ok: true,
     orderNumber: 0,
-    message: 'حُفظ اسم الفرع. النسبة وحد الدفتر يبقيان سياسة النظام.',
+    message: 'حُفظ اسم المكتب.',
     state: { ...state, settings: { branch: next } },
+  }
+}
+
+function nextBookNumber(state: OfficeState) {
+  const numbers = state.captains.flatMap((item) => [
+    Number(item.bookNumber),
+    ...item.previousBooks.map((book) => Number(book.number)),
+  ])
+  return String(Math.max(0, ...numbers.filter((value) => Number.isFinite(value))) + 1)
+}
+
+export function tryAddCaptain(state: OfficeState, draft: CaptainDraft, now: number): Result {
+  const name = clean(draft.name)
+  const phone = clean(draft.phone).replace(/\s/g, '')
+  if (name.length < 2) return { ok: false, error: 'اكتب اسم الكابتن.' }
+  if (!/^09\d{8}$/.test(phone)) return { ok: false, error: 'رقم الهاتف يجب أن يبدأ بـ 09 ويتكوّن من 10 أرقام.' }
+  if (state.captains.some((captain) => captain.phone === phone)) {
+    return { ok: false, error: 'هذا الرقم مسجّل لكابتن آخر.' }
+  }
+  const captain: Captain = {
+    id: `captain-${now}`,
+    name,
+    phone,
+    active: true,
+    bookLimit: currentBookLimit(),
+    bookNumber: nextBookNumber(state),
+    openingConsumed: 0,
+    previousBooks: [],
+  }
+  return {
+    ok: true,
+    orderNumber: 0,
+    message: `أُضيف ${captain.name} وفُتح له الدفتر ${captain.bookNumber}.`,
+    state: { ...state, captains: [...state.captains, captain] },
+  }
+}
+
+export function trySetCaptainActive(state: OfficeState, captainId: string, active: boolean): Result {
+  const captain = findCaptain(state, captainId)
+  if (!captain) return { ok: false, error: 'الكابتن غير موجود.' }
+  if (captain.active === active) {
+    return { ok: false, error: active ? 'الكابتن نشط أصلاً.' : 'الكابتن موقوف أصلاً.' }
+  }
+  if (!active && state.orders.some((order) => order.captainId === captainId && order.status === 'assigned')) {
+    return { ok: false, error: 'لا يمكن إيقاف كابتن عليه طلب قيد الانطلاق.' }
+  }
+  return {
+    ok: true,
+    orderNumber: 0,
+    message: active ? `أُعيد تفعيل ${captain.name}.` : `أُوقف ${captain.name}. لن يُسند إليه طلب جديد.`,
+    state: replaceCaptain(state, { ...captain, active }),
+  }
+}
+
+export function tryCloseDay(state: OfficeState, now: number): Result {
+  if (cycleClosedToday(state, now)) {
+    return { ok: false, error: 'دورة هذا اليوم التشغيلي مغلقة أصلاً.' }
+  }
+  const rows = settlementRows(state)
+  const totalRemaining = rows.reduce((sum, row) => sum + row.remaining, 0)
+  const policy = currentDailyClosePolicy()
+  if (policy === 'block' && totalRemaining > 0) {
+    return { ok: false, error: 'سياسة الشركة تمنع إغلاق الدورة وفي باقي على الكباتن.' }
+  }
+  const carriedByCaptain = Object.fromEntries(rows.map((row) => [row.captainId, row.remaining]))
+  const inventory = dayInventory(state)
+  const close: CycleClose = {
+    id: `close-${now}`,
+    operatingDay: operatingDayYmd(now),
+    closedAt: now,
+    policy,
+    captains: rows,
+    totalDue: rows.reduce((sum, row) => sum + row.due + row.carriedIn, 0),
+    totalPaid: rows.reduce((sum, row) => sum + row.paid, 0),
+    totalRemaining,
+    ordersTotal: inventory.ordersTotal,
+    ordersWaiting: inventory.ordersWaiting,
+    ordersAssigned: inventory.ordersAssigned,
+    ordersCompleted: inventory.ordersCompleted,
+    ordersCancelled: inventory.ordersCancelled,
+    fees: inventory.fees,
+    share: inventory.share,
+    customerDebts: inventory.customerDebts,
+    orderNumbers: inventory.orderNumbers,
+  }
+  return {
+    ok: true,
+    orderNumber: 0,
+    message:
+      totalRemaining === 0
+        ? 'أُغلق يوم المكتب. حسابات الكباتن المسدّدة رجعت صفر.'
+        : `أُغلق يوم المكتب. الباقي ${totalRemaining} ل.س ظاهر كدين على الكباتن.`,
+    state: {
+      ...state,
+      lastClosedAt: now,
+      lastClosedDay: close.operatingDay,
+      carriedByCaptain,
+      closes: [close, ...(state.closes ?? [])],
+    },
+  }
+}
+
+export function tryDeleteCaptain(state: OfficeState, captainId: string): Result {
+  const captain = findCaptain(state, captainId)
+  if (!captain) return { ok: false, error: 'الكابتن غير موجود.' }
+  if (state.orders.some((order) => order.captainId === captainId)) {
+    return { ok: false, error: 'لا يمكن حذف كابتن مرتبط بطلبات. أوقفه بدل الحذف.' }
+  }
+  if (state.payments.some((payment) => payment.captainId === captainId)) {
+    return { ok: false, error: 'لا يمكن حذف كابتن له دفعات مسجّلة. أوقفه بدل الحذف.' }
+  }
+  return {
+    ok: true,
+    orderNumber: 0,
+    message: `حُذف ${captain.name} من المكتب.`,
+    state: { ...state, captains: state.captains.filter((item) => item.id !== captainId) },
   }
 }
 

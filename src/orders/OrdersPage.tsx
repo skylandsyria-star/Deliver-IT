@@ -25,7 +25,7 @@ export type OrdersFocus = {
   captainId?: string
 } | null
 
-export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) {
+export function OrdersPage({ now, focus, readOnly = false }: { now: number; focus: OrdersFocus; readOnly?: boolean }) {
   const ordersApi = useOrders()
   const { state } = ordersApi
   const [tab, setTab] = useState<OrderStatus>('waiting')
@@ -42,7 +42,7 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
     if (focus) {
       if (focus.query != null) setQuery(focus.query)
       else setQuery('')
-      if (focus.compose) {
+      if (focus.compose && !readOnly) {
         setCompose(true)
         setTab('waiting')
         setBrowseAll(false)
@@ -133,7 +133,7 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
           {TABS.map((status) => {
             const count = searching
               ? matchingOrders(state, query, status).length
-              : state.orders.filter((order) => order.status === status).length
+              : ordersByStatus(state, status).length
             return (
               <button
                 key={status}
@@ -154,6 +154,7 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
             )
           })}
         </div>
+        {readOnly ? null : (
         <button
           type="button"
           className="btn primary"
@@ -165,7 +166,8 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
         >
           إضافة طلب
         </button>
-        {resetConfirm ? (
+        )}
+        {readOnly ? null : resetConfirm ? (
           <div className="confirm reset-confirm" data-testid="reset-confirm">
             <p>ستُمسح الطلبات والدفعات والديون المسجّلة هنا وتعود بيانات النموذج.</p>
             <div className="row-actions">
@@ -196,6 +198,7 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
         )}
       </div>
 
+      {readOnly ? <p className="banner">المدير يطّلع على الطلبات. التسجيل والإسناد والإنهاء من حساب المشرف.</p> : null}
       {notice ? (
         <p className={`banner ${notice.tone}`} role="status" data-testid="message">
           {notice.text}
@@ -249,7 +252,7 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
         </div>
 
         <div className="detail glass">
-          {compose ? (
+          {compose && !readOnly ? (
             <Composer
               onCancel={() => setCompose(false)}
               onSubmit={(draft) => {
@@ -262,6 +265,7 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
             <OrderDetail
               key={active.number}
               order={active}
+              readOnly={readOnly}
               onAssign={(captainId, reason) => {
                 const result = ordersApi.assignOrder(active.number, captainId, reason)
                 apply(result)
@@ -279,7 +283,7 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
               }}
             />
           ) : (
-            <p className="empty">اختر طلباً من القائمة، أو أضف طلباً جديداً.</p>
+            <p className="empty">{readOnly ? 'اختر طلباً من القائمة.' : 'اختر طلباً من القائمة، أو أضف طلباً جديداً.'}</p>
           )}
         </div>
       </div>
@@ -476,11 +480,13 @@ function CaptainPicker({
 
 function OrderDetail({
   order,
+  readOnly = false,
   onAssign,
   onComplete,
   onCancel,
 }: {
   order: Order
+  readOnly?: boolean
   onAssign: (captainId: string, reason: string) => Result
   onComplete: () => Result
   onCancel: (reason: string, consume: boolean) => Result
@@ -510,7 +516,7 @@ function OrderDetail({
 
       {error ? <p className="banner bad" data-testid="error">{error}</p> : null}
 
-      {order.status === 'waiting' ? (
+      {!readOnly && order.status === 'waiting' ? (
         <form
           className="composer assign-box"
           onSubmit={(event) => {
@@ -543,7 +549,7 @@ function OrderDetail({
         </form>
       ) : null}
 
-      {order.status === 'assigned' ? (
+      {!readOnly && order.status === 'assigned' ? (
         <div className="composer assign-box">
           {confirm === 'complete' ? (
             <div className="confirm">
@@ -589,7 +595,7 @@ function OrderDetail({
         <p className="fine">{order.consumeSheet ? 'استُهلكت ورقة من الدفتر.' : 'لم تُستهلك ورقة.'}</p>
       ) : null}
 
-      {order.status === 'waiting' || order.status === 'assigned' ? (
+      {!readOnly && (order.status === 'waiting' || order.status === 'assigned') ? (
         <form
           className="composer cancel-box"
           onSubmit={(event) => {

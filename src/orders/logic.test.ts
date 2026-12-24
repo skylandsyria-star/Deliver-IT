@@ -16,12 +16,16 @@ import {
   tryCreate,
   tryOpenBook,
   tryPay,
+  tryCloseDay,
   trySettleDebt,
   tryUpdateSettings,
   captainBalance,
+  captainCarried,
+  captainDue,
   debtRemaining,
   officeProfit,
 } from './logic.ts'
+import { applyPolicy, currentPolicy } from '../company/policy.ts'
 import { createSeed } from './seed.ts'
 
 const now = Date.parse('2026-12-17T12:00:00.000Z')
@@ -133,13 +137,37 @@ const partial = tryPay(state, 'mazzeh', due - 100, now + 9000)
 assert.equal(partial.ok, true)
 if (!partial.ok) throw new Error('pay')
 assert.equal(captainBalance(partial.state, 'mazzeh'), 100)
-assert.equal(officeProfit(partial.state), due - 100)
+assert.equal(officeProfit(partial.state), officeProfit(state) + due - 100)
 const over = tryPay(partial.state, 'mazzeh', 101, now + 9100)
 assert.equal(over.ok, false)
 const rest = tryPay(partial.state, 'mazzeh', 100, now + 9200)
 assert.equal(rest.ok, true)
 if (!rest.ok) throw new Error('rest')
 assert.equal(captainBalance(rest.state, 'mazzeh'), 0)
+
+const unpaidBeforeClose = captainBalance(state, 'bab-touma')
+assert.ok(unpaidBeforeClose > 0)
+const closed = tryCloseDay(state, now + 9250)
+assert.equal(closed.ok, true)
+if (!closed.ok) throw new Error('close day')
+assert.equal(captainDue(closed.state, 'mazzeh'), 0)
+assert.ok((closed.state.closes[0].orderNumbers ?? []).length > 0)
+assert.equal(closed.state.orders.filter((order) => order.status === 'completed' && (order.closedAt ?? 0) > closed.state.lastClosedAt).length, 0)
+assert.equal(captainBalance(closed.state, 'mazzeh'), captainBalance(state, 'mazzeh'))
+assert.equal(captainCarried(closed.state, 'bab-touma'), unpaidBeforeClose)
+assert.equal(captainBalance(closed.state, 'bab-touma'), unpaidBeforeClose)
+const closedAgain = tryCloseDay(closed.state, now + 9260)
+assert.equal(closedAgain.ok, false)
+const carriedPay = tryPay(closed.state, 'bab-touma', unpaidBeforeClose, now + 9270)
+assert.equal(carriedPay.ok, true)
+if (!carriedPay.ok) throw new Error('carried pay')
+assert.equal(captainBalance(carriedPay.state, 'bab-touma'), 0)
+assert.equal(captainCarried(carriedPay.state, 'bab-touma'), 0)
+
+applyPolicy({ ...currentPolicy(), dailyClosePolicy: 'block' })
+const blockedClose = tryCloseDay(state, now + 9280)
+assert.equal(blockedClose.ok, false)
+applyPolicy({ ...currentPolicy(), dailyClosePolicy: 'carry' })
 
 const corniche = matchingOrders(state, 'كورنيش')
 assert.ok(corniche.length >= 4)

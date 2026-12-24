@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
 import { damascusClock, damascusDayLabel, damascusWeek, damascusYmd, money, type DeskFocus } from '../data'
 import {
-  BOOK_LIMIT,
-  OFFICE_PERCENT,
   STATUS_LABEL,
   captainBalance,
+  captainCarried,
   consumedCount,
   debtRemaining,
   debtStatus,
   isFull,
+  currentCycleOrders,
   officeProfit,
   officeShare,
   sheetEntries,
@@ -23,6 +23,9 @@ import {
 import { useOrders } from '../orders/store'
 import type { OrdersFocus } from '../orders/OrdersPage'
 import type { SectionId } from '../data'
+import { useCompany } from '../company/store'
+import { currentBookLimit, currentCommission, dailyClosePolicyLabel, inOperatingDay, inOperatingDayOn, operatingDayLabel, operatingDayYmd } from '../company/policy'
+import { DayInventorySection } from './Inventory'
 
 const PLACES = [
   'طرطوس',
@@ -59,6 +62,7 @@ export function SectionView({
       />
     )
   }
+  if (section === 'inventory') return <DayInventorySection now={Date.now()} canClose />
   if (section === 'debts') {
     return (
       <DebtsSection
@@ -91,13 +95,14 @@ function CaptainsSection() {
 
   return (
     <section className="desk" data-testid="section-captains" aria-label="الكباتن">
-      <p className="banner mid">لكل كابتن دفتر مستقل حتى {BOOK_LIMIT} ورقة. فتح دفتر جديد يؤرشف العداد ولا يحصّل الحصة.</p>
+      <p className="banner mid">لكل كابتن دفتر مستقل حتى {currentBookLimit()} ورقة. فتح دفتر جديد يؤرشف العداد ولا يحصّل الحصة.</p>
       {notice ? <p className={`banner ${notice.tone}`} role="status">{notice.text}</p> : null}
       <div className="ledger-grid">
         {state.captains.map((captain) => {
           const used = consumedCount(state, captain)
           const entries = sheetEntries(state, captain)
-          const ratio = Math.min(100, Math.round((used / captain.bookLimit) * 100))
+          const limit = currentBookLimit()
+          const ratio = Math.min(100, Math.round((used / limit) * 100))
           return (
             <article key={captain.id} className="book glass">
               <div className="book-head">
@@ -111,12 +116,12 @@ function CaptainsSection() {
                 دفتر <b className="num">{captain.bookNumber}</b>
                 {isFull(state, captain) ? <span className="tag stop">دفتر ممتلئ</span> : null}
               </p>
-              <div className="meter" role="meter" aria-valuenow={used} aria-valuemin={0} aria-valuemax={captain.bookLimit}>
+              <div className="meter" role="meter" aria-valuenow={used} aria-valuemin={0} aria-valuemax={limit}>
                 <span style={{ width: `${ratio}%` }} />
               </div>
               <p className="book-count num">
-                {used}/{captain.bookLimit}
-                <small>متبقي {Math.max(0, captain.bookLimit - used)}</small>
+                {used}/{limit}
+                <small>متبقي {Math.max(0, limit - used)}</small>
               </p>
               <p className="fine" data-testid={`captain-debt-${captain.id}`}>
                 دين للمكتب: {money(captainBalance(state, captain.id))}
@@ -162,13 +167,13 @@ function CaptainsSection() {
   )
 }
 
-function captainOrdersToday(orders: Order[], captainId: string, today: string) {
+function captainOrdersToday(orders: Order[], captainId: string, now: number) {
   return orders
-    .filter((order) => order.captainId === captainId && order.assignedAt != null && damascusYmd(order.assignedAt) === today)
+    .filter((order) => order.captainId === captainId && order.assignedAt != null && inOperatingDay(order.assignedAt, now))
     .sort((a, b) => (a.assignedAt ?? 0) - (b.assignedAt ?? 0))
 }
 
-function CaptainDayOrders({
+export function CaptainDayOrders({
   captainId,
   captainName,
   onBack,
@@ -178,8 +183,9 @@ function CaptainDayOrders({
   onBack: () => void
 }) {
   const { state } = useOrders()
-  const today = damascusYmd(Date.now())
-  const rows = captainOrdersToday(state.orders, captainId, today)
+  const now = Date.now()
+  const today = operatingDayYmd(now)
+  const rows = captainOrdersToday(state.orders, captainId, now)
 
   return (
     <section className="desk" data-testid="captain-day-orders" aria-label={`طلبات ${captainName} اليوم`}>
@@ -233,7 +239,7 @@ function CaptainDayOrders({
   )
 }
 
-function CustomersSection({ onOpenOrders }: { onOpenOrders: (focus: NonNullable<OrdersFocus>) => void }) {
+export function CustomersSection({ onOpenOrders }: { onOpenOrders: (focus: NonNullable<OrdersFocus>) => void }) {
   const { state } = useOrders()
   const customers = customersOf(state)
   return (
@@ -276,7 +282,7 @@ function completedInPeriod(orders: OfficeState['orders'], captainId: string, per
     .filter((order) => {
       if (order.status !== 'completed' || order.captainId !== captainId || order.closedAt == null) return false
       const day = damascusYmd(order.closedAt)
-      if (period === 'day') return day === anchor
+      if (period === 'day') return inOperatingDayOn(order.closedAt, anchor)
       if (period === 'month') return day.startsWith(anchor.slice(0, 7))
       return day >= week.start && day <= week.end
     })
@@ -294,14 +300,16 @@ function periodLabel(period: CollectPeriod, anchor: string) {
   return `${damascusDayLabel(week.start)} — ${damascusDayLabel(week.end)}`
 }
 
-function CollectionSection({
+export function CollectionSection({
   onOpenOrders,
   closeAccounts,
   onCloseAccountsDone,
+  readOnly = false,
 }: {
   onOpenOrders: (focus: NonNullable<OrdersFocus>) => void
   closeAccounts: boolean
   onCloseAccountsDone: () => void
+  readOnly?: boolean
 }) {
   const { state } = useOrders()
   const [query, setQuery] = useState('')
@@ -313,10 +321,7 @@ function CollectionSection({
   useEffect(() => {
     setShowClose(closeAccounts)
   }, [closeAccounts])
-  const today = damascusYmd(Date.now())
-  const completed = state.orders.filter(
-    (order) => order.status === 'completed' && order.closedAt != null && damascusYmd(order.closedAt) === today,
-  )
+  const completed = currentCycleOrders(state).filter((order) => order.status === 'completed' && order.closedAt != null)
   const fees = completed.reduce((sum, order) => sum + order.fee, 0)
   const share = completed.reduce((sum, order) => sum + officeShare(order.fee), 0)
   const captain = state.captains.find((item) => item.id === captainId) ?? null
@@ -330,10 +335,11 @@ function CollectionSection({
         <CaptainCollection
           captainId={captain.id}
           captainName={captain.name}
+          readOnly={readOnly}
           onBack={() => setCaptainId(null)}
           onPay={() => setPayingId(captain.id)}
         />
-        {paying ? (
+        {!readOnly && paying ? (
           <PayDialog
             captainId={paying.id}
             captainName={paying.name}
@@ -354,7 +360,15 @@ function CollectionSection({
   return (
     <section className="desk" data-testid="section-collection" aria-label="التحصيل">
       {notice ? <p className="banner ok" role="status" data-testid="pay-message">{notice}</p> : null}
-      {showClose ? (
+      {readOnly ? <p className="banner">المدير يطّلع على التحصيل. تسجيل الدفع من حساب المشرف.</p> : null}
+      <article className="panel glass" data-testid="collection-remaining">
+        <header>
+          <h2>الباقي على الكباتن</h2>
+          <span>{money(remaining)}</span>
+        </header>
+        <p className="fine">الجرد وإغلاق يوم المكتب من قسم جرد اليوم. أي باقي بيضل ظاهر هون لحتى يندفع.</p>
+      </article>
+      {!readOnly && showClose ? (
         <article className="panel glass" data-testid="close-accounts">
           <header>
             <h2>إغلاق حساب كابتن</h2>
@@ -415,13 +429,13 @@ function CollectionSection({
         <article className="stat glass">
           <p>باقي على الكباتن</p>
           <strong className="num" data-testid="office-remaining">{money(remaining).replace(' ل.س', '')}</strong>
-          <small>دين الكباتن للمكتب بعد الدفعات</small>
+          <small>هذا الباقي ظاهر تحت، حتى بعد إغلاق اليوم</small>
         </article>
       </div>
       <article className="panel glass">
         <header>
           <h2>حسب الكابتن</h2>
-          <span>{OFFICE_PERCENT}% من الأجرة المنتهية اليوم</span>
+          <span>{currentCommission()}% من الأجرة المنتهية اليوم</span>
         </header>
         <label className="search collect-search">
           <span>بحث عن كابتن</span>
@@ -448,6 +462,9 @@ function CollectionSection({
                   <small className="num">
                     نسبة اليوم {money(captainShare)} من {money(captainFees)}
                   </small>
+                  {captainCarried(state, item.id) > 0 ? (
+                    <small>باقي من يوم سابق {money(captainCarried(state, item.id))}</small>
+                  ) : null}
                 </div>
                 <div>
                   <strong className="num" data-testid={`balance-${item.id}`}>{money(balance)}</strong>
@@ -461,6 +478,7 @@ function CollectionSection({
                 >
                   طلباته
                 </button>
+                {readOnly ? null : (
                 <div className="pay-stack">
                   <button
                     type="button"
@@ -473,6 +491,7 @@ function CollectionSection({
                   </button>
                   <small>اضغط لتسجيل دفعة للكابتن</small>
                 </div>
+                )}
               </li>
             )
           })}
@@ -480,8 +499,8 @@ function CollectionSection({
       </article>
       <article className="panel glass" data-testid="captain-balances">
         <header>
-          <h2>باقي على الكابتن</h2>
-          <span>صفر إذا سُدّد المستحق</span>
+          <h2>وين الباقي؟</h2>
+          <span>كل مبلغ باقي ظاهر هون، حتى بعد إغلاق اليوم</span>
         </header>
         <ul>
           {state.captains.map((item) => (
@@ -492,7 +511,7 @@ function CollectionSection({
           ))}
         </ul>
       </article>
-      {paying ? (
+      {!readOnly && paying ? (
         <PayDialog
           captainId={paying.id}
           captainName={paying.name}
@@ -511,17 +530,19 @@ function CollectionSection({
 function CaptainCollection({
   captainId,
   captainName,
+  readOnly = false,
   onBack,
   onPay,
 }: {
   captainId: string
   captainName: string
+  readOnly?: boolean
   onBack: () => void
   onPay: () => void
 }) {
   const { state } = useOrders()
   const [period, setPeriod] = useState<CollectPeriod>('day')
-  const [anchor, setAnchor] = useState(() => damascusYmd(Date.now()))
+  const [anchor, setAnchor] = useState(() => operatingDayYmd(Date.now()))
   const [open, setOpen] = useState(false)
   const rows = completedInPeriod(state.orders, captainId, period, anchor)
   const work = rows.reduce((sum, order) => sum + order.fee, 0)
@@ -536,6 +557,10 @@ function CaptainCollection({
         <h2>{captainName}</h2>
         <p>{periodLabel(period, anchor)}</p>
         <p className="fine" data-testid="captain-collect-balance">باقي على الكابتن: {money(captainBalance(state, captainId))}</p>
+        {captainCarried(state, captainId) > 0 ? (
+          <p className="fine">منه باقي من يوم سابق: {money(captainCarried(state, captainId))}</p>
+        ) : null}
+        {readOnly ? null : (
         <div className="pay-stack">
           <button
             type="button"
@@ -548,6 +573,7 @@ function CaptainCollection({
           </button>
           <small>اضغط لتسجيل دفعة للكابتن</small>
         </div>
+        )}
       </header>
       <div className="period-bar" role="tablist" aria-label="فترة التحصيل">
         {(
@@ -613,7 +639,7 @@ function CaptainCollection({
       <p className="share-banner" data-testid="collect-share">
         <span>النسبة</span>
         <strong className="num">{money(share)}</strong>
-        <small>{OFFICE_PERCENT}% من إجمالي العمل · مستحقة عند الإغلاق، وليست تحصيلاً</small>
+        <small>{currentCommission()}% من إجمالي العمل · مستحقة عند الإغلاق، وليست تحصيلاً</small>
       </p>
       <div className="expand-block">
         <button
@@ -654,14 +680,16 @@ function CaptainCollection({
   )
 }
 
-function DebtsSection({
+export function DebtsSection({
   onOpenOrders,
   compose,
   onComposeDone,
+  readOnly = false,
 }: {
   onOpenOrders: (focus: NonNullable<OrdersFocus>) => void
   compose: boolean
   onComposeDone: () => void
+  readOnly?: boolean
 }) {
   const ordersApi = useOrders()
   const { state } = ordersApi
@@ -675,8 +703,9 @@ function DebtsSection({
 
   return (
     <section className="desk" data-testid="section-debts" aria-label="الديون">
-      <p className="banner mid">تسديد الدين يسوي رصيداً قائماً ولا يُنشئ إيراداً جديداً.</p>
+      <p className="banner mid">{readOnly ? 'المدير يطّلع على الديون. التسجيل والتسديد من حساب المشرف.' : 'تسديد الدين يسوي رصيداً قائماً ولا يُنشئ إيراداً جديداً.'}</p>
       {notice ? <p className="banner ok" role="status">{notice}</p> : null}
+      {readOnly ? null : (
       <div className="row-actions">
         <button
           type="button"
@@ -687,7 +716,8 @@ function DebtsSection({
           تسجيل دين
         </button>
       </div>
-      {open ? (
+      )}
+      {!readOnly && open ? (
         <DebtForm
           onCancel={() => {
             setOpen(false)
@@ -730,7 +760,7 @@ function DebtsSection({
                   طلب العميل
                 </button>
               ) : null}
-              {debtRemaining(debt) > 0 ? (
+              {!readOnly && debtRemaining(debt) > 0 ? (
                 <button
                   type="button"
                   className="btn ghost"
@@ -744,7 +774,7 @@ function DebtsSection({
           ))}
         </ul>
       </article>
-      {settlingId ? (
+      {!readOnly && settlingId ? (
         <SettleDialog
           debtId={settlingId}
           onClose={() => setSettlingId(null)}
@@ -882,7 +912,15 @@ function SettleDialog({
   )
 }
 
-function ExpensesSection({ compose, onComposeDone }: { compose: boolean; onComposeDone: () => void }) {
+export function ExpensesSection({
+  compose,
+  onComposeDone,
+  readOnly = false,
+}: {
+  compose: boolean
+  onComposeDone: () => void
+  readOnly?: boolean
+}) {
   const ordersApi = useOrders()
   const { state } = ordersApi
   const [open, setOpen] = useState(compose)
@@ -898,6 +936,7 @@ function ExpensesSection({ compose, onComposeDone }: { compose: boolean; onCompo
   return (
     <section className="desk" data-testid="section-expenses" aria-label="المصروفات">
       {notice ? <p className="banner ok" role="status">{notice}</p> : null}
+      {readOnly ? <p className="banner">المدير يطّلع على المصروفات. التسجيل من حساب المشرف.</p> : null}
       <div className="stats">
         <article className="stat glass">
           <p>مصروفات اليوم</p>
@@ -910,12 +949,14 @@ function ExpensesSection({ compose, onComposeDone }: { compose: boolean; onCompo
           <small>المحصّل {money(collected)} · الباقي على الكباتن {money(remaining)}</small>
         </article>
       </div>
+      {readOnly ? null : (
       <div className="row-actions">
         <button type="button" className="btn primary" data-testid="compose-expense" onClick={() => setOpen(true)}>
           إضافة مصروف
         </button>
       </div>
-      {open ? (
+      )}
+      {!readOnly && open ? (
         <ExpenseForm
           onCancel={() => {
             setOpen(false)
@@ -1012,7 +1053,7 @@ function ExpenseForm({
   )
 }
 
-function ActivitySection() {
+export function ActivitySection({ readOnly = false }: { readOnly?: boolean }) {
   const ordersApi = useOrders()
   const { state } = ordersApi
   const [open, setOpen] = useState(false)
@@ -1020,14 +1061,16 @@ function ActivitySection() {
 
   return (
     <section className="desk" data-testid="section-activity" aria-label="النشاطات">
-      <p className="banner">شام كاش وتصريف الدولار تفاعلات تشغيلية. لا تُحتسب إيراداً ولا مصروفاً.</p>
+      <p className="banner">{readOnly ? 'المدير يطّلع على النشاطات. التسجيل من حساب المشرف.' : 'شام كاش وتصريف الدولار تفاعلات تشغيلية. لا تُحتسب إيراداً ولا مصروفاً.'}</p>
       {notice ? <p className="banner ok" role="status">{notice}</p> : null}
+      {readOnly ? null : (
       <div className="row-actions">
         <button type="button" className="btn primary" data-testid="compose-activity" onClick={() => setOpen(true)}>
           إضافة نشاط
         </button>
       </div>
-      {open ? (
+      )}
+      {!readOnly && open ? (
         <ActivityForm
           onCancel={() => setOpen(false)}
           onSubmit={(draft) => {
@@ -1116,11 +1159,11 @@ function ReportsSection({ onOpenOrders }: { onOpenOrders: (focus: NonNullable<Or
   const { state } = useOrders()
   const counts = (['waiting', 'assigned', 'completed', 'cancelled'] as OrderStatus[]).map((status) => ({
     status,
-    count: state.orders.filter((order) => order.status === status).length,
+    count: currentCycleOrders(state).filter((order) => order.status === status).length,
   }))
   return (
     <section className="desk" data-testid="section-reports" aria-label="التقارير والجرد">
-      <p className="banner">اليوم التشغيلي من منتصف الليل إلى منتصف الليل، بتوقيت دمشق، لـ {state.settings.branch}.</p>
+      <p className="banner">اليوم التشغيلي {operatingDayLabel()}، لـ {state.settings.branch}.</p>
       <article className="panel glass">
         <header>
           <h2>حركة الطلبات</h2>
@@ -1164,53 +1207,20 @@ function ReportsSection({ onOpenOrders }: { onOpenOrders: (focus: NonNullable<Or
 }
 
 function SettingsSection() {
-  const ordersApi = useOrders()
-  const { state } = ordersApi
-  const [branch, setBranch] = useState(state.settings.branch)
-  const [notice, setNotice] = useState<string | null>(null)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    setBranch(state.settings.branch)
-  }, [state.settings.branch])
-
+  const { company } = useCompany()
   const rows = [
-    ['العملة', 'الليرة السورية'],
-    ['حصة المكتب', `${OFFICE_PERCENT}% من أجرة التوصيل`],
-    ['حد الدفتر', `${BOOK_LIMIT} ورقة لكل كابتن`],
-    ['اليوم التشغيلي', 'منتصف الليل حتى منتصف الليل، توقيت دمشق'],
+    ['الشركة', company.name],
+    ['المكتب', company.office],
+    ['العملة', company.settings.currency === 'USD' ? 'دولار أمريكي' : 'ليرة سورية'],
+    ['حصة المكتب', `${company.settings.commissionPercent}% من أجرة التوصيل`],
+    ['سعر صرف الدولار', `${company.settings.dollarRate} ل.س`],
+    ['حد الدفتر', `${company.settings.bookLimit} ورقة لكل كابتن`],
+    ['اليوم التشغيلي', operatingDayLabel()],
+    ['الإغلاق اليومي', dailyClosePolicyLabel(company.settings.dailyClosePolicy)],
   ]
   return (
     <section className="desk" data-testid="section-settings" aria-label="الإعدادات">
-      {notice ? <p className="banner ok" role="status">{notice}</p> : null}
-      <form
-        className="composer glass panel"
-        data-testid="settings-form"
-        onSubmit={(event) => {
-          event.preventDefault()
-          const result = ordersApi.updateSettings(branch)
-          if (!result.ok) {
-            setError(result.error)
-            setNotice(null)
-            return
-          }
-          setError('')
-          setNotice(result.message)
-        }}
-      >
-        <header>
-          <h2>الفرع</h2>
-          <p>الاسم يظهر في الشريط والمصروفات والتقارير. النسبة وحد الدفتر سياسة ثابتة.</p>
-        </header>
-        <label>
-          اسم الفرع
-          <input data-testid="settings-branch" value={branch} onChange={(event) => setBranch(event.target.value)} />
-        </label>
-        {error ? <p className="banner bad">{error}</p> : null}
-        <div className="row-actions">
-          <button type="submit" className="btn primary" data-testid="save-settings">حفظ الفرع</button>
-        </div>
-      </form>
+      <p className="banner">إعدادات الشركة يعدّلها المدير. المشرف يطّلع عليها فقط.</p>
       <article className="panel glass">
         <ul>
           {rows.map(([label, value]) => (
@@ -1252,6 +1262,9 @@ function PayDialog({
         <h2 id="pay-title">هل تريد تأكيد عملية الدفع للكابتن؟</h2>
         <p data-testid="pay-captain">{captainName}</p>
         <p className="num">المستحق الآن: {money(balance)}</p>
+        {captainCarried(ordersApi.state, captainId) > 0 ? (
+          <p className="fine">الدفع يسدّد دين الدورة السابقة أولاً: {money(captainCarried(ordersApi.state, captainId))}</p>
+        ) : null}
         <label className="search">
           <span>مبلغ الدفعة</span>
           <input

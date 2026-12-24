@@ -7,6 +7,7 @@ const paths: Record<IconName, string> = {
   captains: 'M7 17a3 3 0 1 0 .01 0M17 17a3 3 0 1 0 .01 0M7 17h4l2-6h5M13 11l2 6',
   customers: 'M12 8a3 3 0 1 0 .01 0M5.5 19c1.2-3 3.3-4.5 6.5-4.5s5.3 1.5 6.5 4.5',
   collection: 'M3.5 8h17v11h-17z M3.5 12h17M15.5 15.5h3',
+  inventory: 'M5 4h14v16H5z M8 8h8M8 12h8M8 16h5',
   debts: 'M12 3.5v17M8 7.5h6.2a2.8 2.8 0 0 1 0 5.6H9a2.8 2.8 0 0 0 0 5.6h7',
   expenses: 'M6 4h12v16H6z M8.5 9h7M8.5 13h7M8.5 17h4',
   activity: 'M3 12h4l2.2-5 4.2 10L16 12h5',

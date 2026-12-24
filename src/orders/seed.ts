@@ -1,5 +1,6 @@
 import { stampDesk } from '../desk/demo.ts'
-import { BOOK_LIMIT, type OfficeState, type Order } from './logic.ts'
+import { operatingWindow } from '../company/policy.ts'
+import { BOOK_LIMIT, EMPTY_CYCLE, officeShare, type OfficeState, type Order } from './logic.ts'
 
 const minute = 60
 
@@ -387,10 +388,23 @@ export function createSeed(now = Date.now()): OfficeState {
     }),
   ]
 
+  const lastClosedAt = operatingWindow(now).start - 1
+  const cycleDue = (captainId: string) =>
+    orders
+      .filter((item) => item.status === 'completed' && item.captainId === captainId && (item.closedAt ?? 0) > lastClosedAt)
+      .reduce((sum, item) => sum + officeShare(item.fee), 0)
+  const shaalanDue = cycleDue('shaalan')
+  const babToumaDue = cycleDue('bab-touma')
+
   return {
-    version: 5,
+    version: 6,
     nextNumber: 1046,
-    payments: [],
+    payments: [
+      ...(shaalanDue > 0 ? [{ id: 'pay-shaalan-full', captainId: 'shaalan', amount: shaalanDue, at: now - 30 * 60 * 1000 }] : []),
+      ...(babToumaDue > 1000 ? [{ id: 'pay-bab-partial', captainId: 'bab-touma', amount: 1000, at: now - 20 * 60 * 1000 }] : []),
+    ],
+    ...EMPTY_CYCLE,
+    lastClosedAt,
     ...stampDesk(now),
     captains: [
       {
