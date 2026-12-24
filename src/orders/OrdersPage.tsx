@@ -1,13 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { damascusClock, money, waitLabel, waitTone } from '../data'
 import {
   STATUS_LABEL,
-  consumedCount,
   elapsedSeconds,
   findCaptain,
   findOrder,
   isFull,
-  matchesQuery,
+  matchingOrders,
   officeShare,
   ordersByStatus,
   type Order,
@@ -33,6 +32,8 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<number | null>(null)
   const [compose, setCompose] = useState(false)
+  const [browseAll, setBrowseAll] = useState(false)
+  const [resetConfirm, setResetConfirm] = useState(false)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   const [seenFocus, setSeenFocus] = useState<OrdersFocus>(null)
 
@@ -44,18 +45,31 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
       if (focus.compose) {
         setCompose(true)
         setTab('waiting')
+        setBrowseAll(false)
         setNotice(null)
       } else if (focus.orderNumber) {
         const order = findOrder(state, focus.orderNumber)
         if (order) {
           setCompose(false)
-          setTab(order.status)
           setSelected(order.number)
           setNotice(null)
+          if (focus.query) {
+            setBrowseAll(true)
+          } else {
+            setTab(order.status)
+            setBrowseAll(false)
+          }
         }
+      } else if (focus.query) {
+        setCompose(false)
+        setBrowseAll(true)
+        setSelected(null)
+        setNotice(null)
       } else if (focus.tab) {
         setCompose(false)
         setTab(focus.tab)
+        setBrowseAll(false)
+        setSelected(null)
         setNotice(null)
       }
     }
@@ -75,8 +89,11 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
     return result
   }
 
-  const rows = ordersByStatus(state, tab).filter((order) => matchesQuery(order, query))
-  const active = compose ? null : findOrder(state, selected ?? ordersByStatus(state, 'waiting')[0]?.number ?? 0)
+  const searching = query.trim().length > 0
+  const rows = searching
+    ? matchingOrders(state, query, browseAll ? undefined : tab)
+    : ordersByStatus(state, tab)
+  const active = compose ? null : rows.find((order) => order.number === selected) ?? rows[0] ?? null
 
   return (
     <section className="orders" aria-label="الطلبات">
@@ -86,25 +103,50 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
           <input
             data-testid="search"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              const value = event.target.value
+              setQuery(value)
+              setBrowseAll(value.trim().length > 0)
+              setSelected(null)
+            }}
             placeholder="رقم أو اسم أو هاتف أو عنوان"
             autoComplete="off"
           />
         </label>
         <div className="segments" role="tablist" aria-label="حالات الطلب">
+          {searching ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={browseAll}
+              className={browseAll ? 'chip active' : 'chip'}
+              data-testid="tab-all"
+              onClick={() => {
+                setBrowseAll(true)
+                setCompose(false)
+                setSelected(null)
+              }}
+            >
+              الكل <b className="num">{matchingOrders(state, query).length}</b>
+            </button>
+          ) : null}
           {TABS.map((status) => {
-            const count = state.orders.filter((order) => order.status === status).length
+            const count = searching
+              ? matchingOrders(state, query, status).length
+              : state.orders.filter((order) => order.status === status).length
             return (
               <button
                 key={status}
                 type="button"
                 role="tab"
-                aria-selected={tab === status}
-                className={tab === status ? 'chip active' : 'chip'}
+                aria-selected={!browseAll && tab === status}
+                className={!browseAll && tab === status ? 'chip active' : 'chip'}
                 data-testid={`tab-${status}`}
                 onClick={() => {
                   setTab(status)
+                  setBrowseAll(false)
                   setCompose(false)
+                  setSelected(null)
                 }}
               >
                 {STATUS_LABEL[status]} <b className="num">{count}</b>
@@ -123,21 +165,35 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
         >
           إضافة طلب
         </button>
-        <button
-          type="button"
-          className="chip"
-          data-testid="reset"
-          onClick={() => {
-            ordersApi.resetDemo()
-            setSelected(null)
-            setCompose(false)
-            setTab('waiting')
-            setQuery('')
-            setNotice({ tone: 'ok', text: 'عادت بيانات النموذج كما كانت.' })
-          }}
-        >
-          استعادة بيانات النموذج
-        </button>
+        {resetConfirm ? (
+          <div className="confirm reset-confirm" data-testid="reset-confirm">
+            <p>ستُمسح الطلبات والدفعات والديون المسجّلة هنا وتعود بيانات النموذج.</p>
+            <div className="row-actions">
+              <button type="button" className="btn ghost" onClick={() => setResetConfirm(false)}>تراجع</button>
+              <button
+                type="button"
+                className="btn danger"
+                data-testid="confirm-reset"
+                onClick={() => {
+                  ordersApi.resetDemo()
+                  setSelected(null)
+                  setCompose(false)
+                  setTab('waiting')
+                  setQuery('')
+                  setBrowseAll(false)
+                  setResetConfirm(false)
+                  setNotice({ tone: 'ok', text: 'عادت بيانات النموذج كما كانت.' })
+                }}
+              >
+                تأكيد الاستعادة
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button type="button" className="chip" data-testid="reset" onClick={() => setResetConfirm(true)}>
+            استعادة بيانات النموذج
+          </button>
+        )}
       </div>
 
       {notice ? (
@@ -149,8 +205,14 @@ export function OrdersPage({ now, focus }: { now: number; focus: OrdersFocus }) 
       <div className="orders-layout">
         <div className="panel glass order-list">
           <header>
-            <h2>{STATUS_LABEL[tab]}</h2>
-            <span>{tab === 'waiting' || tab === 'assigned' ? 'الأقدم أولاً' : 'الأحدث إغلاقاً'}</span>
+            <h2>{searching && browseAll ? 'نتائج البحث' : STATUS_LABEL[tab]}</h2>
+            <span>
+              {searching && browseAll
+                ? 'كل الحالات المطابقة'
+                : tab === 'waiting' || tab === 'assigned'
+                  ? 'الأقدم أولاً'
+                  : 'الأحدث إغلاقاً'}
+            </span>
           </header>
           {rows.length === 0 ? (
             <p className="empty" data-testid="empty-list">
@@ -303,6 +365,115 @@ function Composer({
   )
 }
 
+function CaptainPicker({
+  captains,
+  value,
+  onChange,
+}: {
+  captains: { id: string; name: string; full: boolean }[]
+  value: string
+  onChange: (id: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const root = useRef<HTMLDivElement>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const chosen = captains.find((item) => item.id === value)
+  const needle = query.trim()
+  const visible = needle ? captains.filter((item) => item.name.includes(needle)) : captains
+
+  useEffect(() => {
+    if (!open) {
+      setQuery('')
+      return
+    }
+    search.current?.focus()
+    function close(event: MouseEvent) {
+      if (!root.current?.contains(event.target as Node)) setOpen(false)
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', close)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  return (
+    <div className="captain-picker" ref={root}>
+      <span className="captain-picker-label">إسناد إلى كابتن</span>
+      <button
+        type="button"
+        className="captain-picker-btn"
+        data-testid="captain-select"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span>{chosen ? chosen.name : 'اختر كابتنًا'}</span>
+      </button>
+      {open ? (
+        <div className="captain-picker-list">
+          <div className="captain-search">
+            <input
+              ref={search}
+              data-testid="captain-search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.preventDefault()
+              }}
+              placeholder="ابحث باسم الكابتن"
+              autoComplete="off"
+              aria-label="بحث عن كابتن"
+            />
+            {query ? (
+              <button
+                type="button"
+                className="captain-search-clear"
+                data-testid="captain-search-clear"
+                aria-label="إلغاء البحث"
+                onClick={() => {
+                  setQuery('')
+                  search.current?.focus()
+                }}
+              >
+                ×
+              </button>
+            ) : null}
+          </div>
+          <ul role="listbox" aria-label="الكباتن المتاحون">
+            {visible.length === 0 ? (
+              <li className="captain-search-empty">لا كابتن متاح بهذا الاسم.</li>
+            ) : (
+              visible.map((item) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={item.id === value}
+                    className={item.id === value ? 'captain-option current' : 'captain-option'}
+                    onClick={() => {
+                      onChange(item.id)
+                      setOpen(false)
+                    }}
+                  >
+                    <strong>{item.name}</strong>
+                    {item.full ? <em className="full">دفتر ممتلئ</em> : null}
+                  </button>
+                </li>
+              ))
+            )}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 function OrderDetail({
   order,
   onAssign,
@@ -325,59 +496,41 @@ function OrderDetail({
   const chosen = findCaptain(state, captainId)
   const needsOverride = chosen ? isFull(state, chosen) : false
   const share = officeShare(order.fee)
+  const activeCaptains = state.captains.filter((item) => item.active)
 
   return (
     <article className="order-detail" data-testid="detail">
-      <header>
-        <p className="eyebrow">طلب</p>
-        <h2 className="num">#{order.number}</h2>
-        <p>{STATUS_LABEL[order.status]}</p>
+      <header className="order-head">
+        <div>
+          <p className="eyebrow">طلب</p>
+          <h2 className="num">#{order.number}</h2>
+        </div>
+        <p className="order-status">{STATUS_LABEL[order.status]}</p>
       </header>
-      <dl>
-        <div><dt>العميل</dt><dd>{order.customerName}</dd></div>
-        <div><dt>الهاتف</dt><dd className="num">{order.phone}</dd></div>
-        <div><dt>الاستلام</dt><dd>{order.pickup}</dd></div>
-        <div><dt>التسليم</dt><dd>{order.dropoff}</dd></div>
-        <div><dt>أجرة التوصيل</dt><dd className="num">{money(order.fee)}</dd></div>
-        <div><dt>التسجيل</dt><dd className="num">{damascusClock(order.registeredAt)}</dd></div>
-        <div><dt>الإسناد</dt><dd className="num">{order.assignedAt ? damascusClock(order.assignedAt) : '—'}</dd></div>
-        <div><dt>الإغلاق</dt><dd className="num">{order.closedAt ? damascusClock(order.closedAt) : '—'}</dd></div>
-        <div><dt>الكابتن</dt><dd>{captain ? captain.name : 'لم يُسند'}</dd></div>
-      </dl>
-      <p className="fine">
-        حصة المكتب المتوقعة {money(share)} من أجرة التوصيل. تُستحق عند إغلاق اليوم ولا تُحصَّل من هذه الشاشة.
-      </p>
-      {order.override ? <p className="banner mid">تجاوز دفتر: {order.override.reason}</p> : null}
-      {order.cancelReason ? <p className="banner mid">سبب الإلغاء: {order.cancelReason}</p> : null}
-      {order.status === 'cancelled' ? (
-        <p className="fine">{order.consumeSheet ? 'استُهلكت ورقة من الدفتر.' : 'لم تُستهلك ورقة.'}</p>
-      ) : null}
+
       {error ? <p className="banner bad" data-testid="error">{error}</p> : null}
 
       {order.status === 'waiting' ? (
         <form
-          className="composer"
+          className="composer assign-box"
           onSubmit={(event) => {
             event.preventDefault()
             const result = onAssign(captainId, override)
             setError(result.ok ? '' : result.error)
           }}
         >
-          <label>
-            إسناد إلى كابتن نشط
-            <select data-testid="captain-select" value={captainId} onChange={(event) => setCaptainId(event.target.value)}>
-              <option value="">اختر كابتنًا</option>
-              {state.captains.filter((item) => item.active).map((item) => {
-                const used = consumedCount(state, item)
-                const tag = isFull(state, item) ? 'دفتر ممتلئ' : `${item.bookLimit - used} متبقية`
-                return (
-                  <option key={item.id} value={item.id}>
-                    {item.name} · {tag}
-                  </option>
-                )
-              })}
-            </select>
-          </label>
+          <div className="assign-row">
+            <CaptainPicker
+              captains={activeCaptains.map((item) => ({
+                id: item.id,
+                name: item.name,
+                full: isFull(state, item),
+              }))}
+              value={captainId}
+              onChange={setCaptainId}
+            />
+            <button type="submit" className="btn primary" data-testid="assign">إسناد الطلب</button>
+          </div>
           {needsOverride ? (
             <label>
               سبب تجاوز الدفتر الممتلئ
@@ -385,14 +538,13 @@ function OrderDetail({
             </label>
           ) : null}
           <p className="fine">
-            الموقوفون لا يظهرون للإسناد: {state.captains.filter((item) => !item.active).map((item) => item.name).join('، ') || 'لا أحد'}.
+            الموقوفون لا يظهرون: {state.captains.filter((item) => !item.active).map((item) => item.name).join('، ') || 'لا أحد'}.
           </p>
-          <button type="submit" className="btn primary" data-testid="assign">إسناد الطلب</button>
         </form>
       ) : null}
 
       {order.status === 'assigned' ? (
-        <div className="composer">
+        <div className="composer assign-box">
           {confirm === 'complete' ? (
             <div className="confirm">
               <p>الإنهاء يستهلك ورقة ويجعل الأجرة داخلة في إغلاق اليوم. لا تراجع من هذه الشاشة.</p>
@@ -411,9 +563,35 @@ function OrderDetail({
         </div>
       ) : null}
 
+      <dl className="order-facts">
+        <div><dt>العميل</dt><dd>{order.customerName}</dd></div>
+        <div><dt>الهاتف</dt><dd className="num">{order.phone}</dd></div>
+        <div><dt>الاستلام</dt><dd>{order.pickup}</dd></div>
+        <div><dt>التسليم</dt><dd>{order.dropoff}</dd></div>
+        <div><dt>الأجرة</dt><dd className="num">{money(order.fee)}</dd></div>
+        <div><dt>التسجيل</dt><dd className="num">{damascusClock(order.registeredAt)}</dd></div>
+        <div><dt>الكابتن</dt><dd>{captain ? captain.name : 'لم يُسند'}</dd></div>
+        <div>
+          <dt>حصة المكتب</dt>
+          <dd className="num">{order.status === 'completed' ? money(share) : 'لا تُستحق'}</dd>
+        </div>
+      </dl>
+      {order.assignedAt || order.closedAt ? (
+        <p className="fine">
+          {order.assignedAt ? `الإسناد ${damascusClock(order.assignedAt)}` : null}
+          {order.assignedAt && order.closedAt ? ' · ' : null}
+          {order.closedAt ? `الإغلاق ${damascusClock(order.closedAt)}` : null}
+        </p>
+      ) : null}
+      {order.override ? <p className="banner mid">تجاوز دفتر: {order.override.reason}</p> : null}
+      {order.cancelReason ? <p className="banner mid">سبب الإلغاء: {order.cancelReason}</p> : null}
+      {order.status === 'cancelled' ? (
+        <p className="fine">{order.consumeSheet ? 'استُهلكت ورقة من الدفتر.' : 'لم تُستهلك ورقة.'}</p>
+      ) : null}
+
       {order.status === 'waiting' || order.status === 'assigned' ? (
         <form
-          className="composer"
+          className="composer cancel-box"
           onSubmit={(event) => {
             event.preventDefault()
             if (reason.trim().length < 3) {
@@ -430,18 +608,6 @@ function OrderDetail({
             setError(result.ok ? '' : result.error)
           }}
         >
-          <label>
-            سبب الإلغاء
-            <textarea data-testid="cancel-reason" value={reason} onChange={(event) => setReason(event.target.value)} />
-          </label>
-          {order.status === 'assigned' ? (
-            <label className="check">
-              <input data-testid="consume-sheet" type="checkbox" checked={consume} onChange={(event) => setConsume(event.target.checked)} />
-              استهلك ورقة من الدفتر
-            </label>
-          ) : (
-            <p className="fine">طلب الانتظار يُلغى بلا ورقة، لأنه لم يُسند.</p>
-          )}
           {confirm === 'cancel' ? (
             <div className="confirm">
               <p>الإلغاء بلا عمولة، ويبقى الطلب في السجل.</p>
@@ -453,6 +619,24 @@ function OrderDetail({
           ) : (
             <button type="submit" className="btn danger" data-testid="cancel">إلغاء الطلب</button>
           )}
+          <div className="cancel-reason-head">
+            <label htmlFor="cancel-reason">سبب الإلغاء</label>
+            {order.status === 'assigned' ? (
+              <label className="consume-box">
+                <input data-testid="consume-sheet" type="checkbox" checked={consume} onChange={(event) => setConsume(event.target.checked)} />
+                استهلك ورقة من الدفتر
+              </label>
+            ) : null}
+          </div>
+          <input
+            id="cancel-reason"
+            data-testid="cancel-reason"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
+          {order.status === 'waiting' ? (
+            <p className="fine">طلب الانتظار يُلغى بلا ورقة، لأنه لم يُسند.</p>
+          ) : null}
         </form>
       ) : null}
     </article>

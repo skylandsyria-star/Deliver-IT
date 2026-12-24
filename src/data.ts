@@ -144,6 +144,27 @@ export function damascusClock(value: number) {
   }).format(value)
 }
 
+export type DeskFocus = {
+  compose?: 'debt' | 'expense' | 'activity' | 'closeCaptain'
+} | null
+
+export function damascusHour(date: Date) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Damascus',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date)
+  return Number(parts.find((part) => part.type === 'hour')?.value ?? '0')
+}
+
+export function damascusGreeting(date: Date) {
+  const hour = damascusHour(date)
+  if (hour < 12) return 'صباح الخير'
+  if (hour < 17) return 'طاب يومك'
+  return 'مساء الخير'
+}
+
 export function damascusNow(date: Date) {
   const dateLabel = new Intl.DateTimeFormat('ar-SY', {
     timeZone: 'Asia/Damascus',
@@ -158,14 +179,54 @@ export function damascusNow(date: Date) {
     minute: '2-digit',
     hourCycle: 'h23',
   }).format(date)
+  const hour = damascusHour(date)
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Damascus',
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
   }).formatToParts(date)
-  const hour = Number(parts.find((part) => part.type === 'hour')?.value ?? '0')
   const minute = Number(parts.find((part) => part.type === 'minute')?.value ?? '0')
   const progress = Math.min(100, Math.round(((hour * 60 + minute) / (24 * 60)) * 100))
-  return { dateLabel, clock, progress }
+  return { dateLabel, clock, progress, hour }
+}
+
+export function damascusYmd(value: number | Date) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Damascus',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(value)
+}
+
+export function damascusMonth(value: number | Date) {
+  return damascusYmd(value).slice(0, 7)
+}
+
+function damascusNoon(ymd: string) {
+  return new Date(`${ymd}T12:00:00+03:00`)
+}
+
+export function shiftYmd(ymd: string, days: number) {
+  const date = damascusNoon(ymd)
+  date.setUTCDate(date.getUTCDate() + days)
+  return damascusYmd(date)
+}
+
+export function damascusWeek(ymd: string) {
+  const weekday = damascusNoon(ymd).getUTCDay()
+  const sinceSaturday = (weekday + 1) % 7
+  const start = shiftYmd(ymd, -sinceSaturday)
+  return { start, end: shiftYmd(start, 6) }
+}
+
+export function damascusDayLabel(ymd: string) {
+  return new Intl.DateTimeFormat('ar-SY', {
+    timeZone: 'Asia/Damascus',
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(damascusNoon(ymd))
 }

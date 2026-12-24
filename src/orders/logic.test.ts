@@ -4,13 +4,23 @@ import {
   elapsedSeconds,
   findCaptain,
   isFull,
+  matchingOrders,
   officeShare,
   ordersByStatus,
+  tryAddActivity,
+  tryAddDebt,
+  tryAddExpense,
   tryAssign,
   tryCancel,
   tryComplete,
   tryCreate,
   tryOpenBook,
+  tryPay,
+  trySettleDebt,
+  tryUpdateSettings,
+  captainBalance,
+  debtRemaining,
+  officeProfit,
 } from './logic.ts'
 import { createSeed } from './seed.ts'
 
@@ -116,5 +126,62 @@ assert.equal(isFull(opened.state, mazzeh), false)
 assert.ok(mazzeh.previousBooks.some((book) => book.number === '12'))
 const again = tryOpenBook(opened.state, 'mazzeh', now + 8000)
 assert.equal(again.ok, false)
+
+const due = captainBalance(state, 'mazzeh')
+assert.ok(due > 0)
+const partial = tryPay(state, 'mazzeh', due - 100, now + 9000)
+assert.equal(partial.ok, true)
+if (!partial.ok) throw new Error('pay')
+assert.equal(captainBalance(partial.state, 'mazzeh'), 100)
+assert.equal(officeProfit(partial.state), due - 100)
+const over = tryPay(partial.state, 'mazzeh', 101, now + 9100)
+assert.equal(over.ok, false)
+const rest = tryPay(partial.state, 'mazzeh', 100, now + 9200)
+assert.equal(rest.ok, true)
+if (!rest.ok) throw new Error('rest')
+assert.equal(captainBalance(rest.state, 'mazzeh'), 0)
+
+const corniche = matchingOrders(state, 'كورنيش')
+assert.ok(corniche.length >= 4)
+assert.equal(new Set(corniche.map((order) => order.status)).size > 1, true)
+
+const debt = tryAddDebt(
+  state,
+  { party: 'عميل الدين', phone: '0933111222', place: 'طرطوس', direction: 'للمكتب', amount: '8000' },
+  now + 9300,
+)
+assert.equal(debt.ok, true)
+if (!debt.ok) throw new Error('debt')
+assert.equal(debtRemaining(debt.state.debts[0]), 8000)
+const settled = trySettleDebt(debt.state, debt.state.debts[0].id, '3000', now + 9400)
+assert.equal(settled.ok, true)
+if (!settled.ok) throw new Error('settle')
+assert.equal(debtRemaining(settled.state.debts[0]), 5000)
+assert.equal(officeProfit(settled.state), officeProfit(debt.state))
+const overDebt = trySettleDebt(settled.state, settled.state.debts[0].id, '6000', now + 9500)
+assert.equal(overDebt.ok, false)
+
+const expense = tryAddExpense(
+  settled.state,
+  { category: 'وقود', place: 'الكراج القديم', amount: '2000', note: 'تجربة' },
+  now + 9600,
+)
+assert.equal(expense.ok, true)
+if (!expense.ok) throw new Error('expense')
+assert.equal(expense.state.expenses[0].amount, 2000)
+
+const activity = tryAddActivity(
+  expense.state,
+  { kind: 'شام كاش', party: 'عميل البورتو', place: 'البورتو', detail: 'تحويل 10,000' },
+  now + 9700,
+)
+assert.equal(activity.ok, true)
+if (!activity.ok) throw new Error('activity')
+assert.equal(officeProfit(activity.state), officeProfit(expense.state))
+
+const settings = tryUpdateSettings(activity.state, 'فرع التجربة')
+assert.equal(settings.ok, true)
+if (!settings.ok) throw new Error('settings')
+assert.equal(settings.state.settings.branch, 'فرع التجربة')
 
 console.log('orders logic ok')

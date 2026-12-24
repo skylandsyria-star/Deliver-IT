@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { FEATURES, NAV, SHORTCUTS, damascusNow, money, waitLabel, waitTone, type SectionId } from './data'
+import { FEATURES, NAV, SHORTCUTS, damascusGreeting, damascusNow, damascusYmd, money, waitLabel, waitTone, type DeskFocus, type SectionId } from './data'
 import { Icon } from './icons'
 import { SectionView } from './desk/Sections'
 import { OrdersPage, type OrdersFocus } from './orders/OrdersPage'
-import { consumedCount, elapsedSeconds, isFull, officeShare, ordersByStatus } from './orders/logic'
+import { captainBalance, elapsedSeconds, isFull, officeProfit, officeShare, ordersByStatus } from './orders/logic'
 import { OrdersProvider, useOrders } from './orders/store'
 
 export default function App() {
@@ -19,6 +19,8 @@ function Shell() {
   const [welcome, setWelcome] = useState(true)
   const [now, setNow] = useState(() => new Date())
   const [focus, setFocus] = useState<OrdersFocus>(null)
+  const [deskFocus, setDeskFocus] = useState<DeskFocus>(null)
+  const { state } = useOrders()
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 1000)
@@ -36,14 +38,16 @@ function Shell() {
   const clock = damascusNow(now)
   const current = NAV.find((item) => item.id === section) ?? NAV[0]
 
-  function openSection(id: SectionId) {
+  function openSection(id: SectionId, nextDesk: DeskFocus = null) {
     setSection(id)
     setWelcome(false)
+    setDeskFocus(nextDesk)
     if (id !== 'orders') setFocus(null)
   }
 
   function openOrders(next: NonNullable<OrdersFocus>) {
     setFocus(next)
+    setDeskFocus(null)
     setSection('orders')
     setWelcome(false)
   }
@@ -58,9 +62,9 @@ function Shell() {
 
   function openShortcut(label: string) {
     if (label === 'إضافة طلب') composeOrder()
-    else if (label === 'تسجيل دين') openSection('debts')
-    else if (label === 'إغلاق حساب كابتن') openSection('captains')
-    else if (label === 'إضافة مصروف') openSection('expenses')
+    else if (label === 'تسجيل دين') openSection('debts', { compose: 'debt' })
+    else if (label === 'إغلاق حساب كابتن') openSection('collection', { compose: 'closeCaptain' })
+    else if (label === 'إضافة مصروف') openSection('expenses', { compose: 'expense' })
   }
 
   return (
@@ -105,16 +109,16 @@ function Shell() {
           <div className="profile glass-soft">
             <span className="live"><i /> متصل</span>
             <strong>المشرف</strong>
-            <small>شركة النموذج · فرع طرطوس</small>
+            <small>{state.settings.branch}</small>
           </div>
         </aside>
 
         <main className="main">
           <header className="topbar">
             <div>
-              <p className="eyebrow">مساء الخير</p>
+              <p className="eyebrow">{damascusGreeting(now)}</p>
               <h1>{section === 'home' ? 'تشغيل اليوم' : current.label}</h1>
-              <p className="sub">شركة النموذج · فرع طرطوس · {clock.dateLabel}</p>
+              <p className="sub">{state.settings.branch} · {clock.dateLabel}</p>
             </div>
             <div className="top-actions">
               <button type="button" className="chip" onClick={() => setWelcome(true)}>
@@ -139,7 +143,12 @@ function Shell() {
           ) : section === 'orders' ? (
             <OrdersPage now={now.getTime()} focus={focus} />
           ) : (
-            <SectionView section={section} onOpenOrders={openOrders} />
+            <SectionView
+              section={section}
+              onOpenOrders={openOrders}
+              deskFocus={deskFocus}
+              onDeskFocus={setDeskFocus}
+            />
           )}
         </main>
       </div>
@@ -167,12 +176,16 @@ function Home({
   onShortcut: (label: string) => void
 }) {
   const { state } = useOrders()
+  const today = damascusYmd(now)
+  const todays = state.orders.filter((order) => damascusYmd(order.registeredAt) === today)
   const waiting = ordersByStatus(state, 'waiting')
-  const assigned = ordersByStatus(state, 'assigned')
-  const completed = ordersByStatus(state, 'completed')
-  const cancelled = ordersByStatus(state, 'cancelled')
+  const assigned = todays.filter((order) => order.status === 'assigned')
+  const completed = state.orders.filter((order) => order.status === 'completed' && order.closedAt != null && damascusYmd(order.closedAt) === today)
+  const cancelled = todays.filter((order) => order.status === 'cancelled')
   const fees = completed.reduce((sum, order) => sum + order.fee, 0)
   const share = completed.reduce((sum, order) => sum + officeShare(order.fee), 0)
+  const remaining = state.captains.reduce((sum, captain) => sum + captainBalance(state, captain.id), 0)
+  const collected = officeProfit(state)
   const full = state.captains.filter((captain) => captain.active && isFull(state, captain))
   const late = waiting.filter((order) => elapsedSeconds(order, now) > 15 * 60)
   const preview = waiting.slice(0, 4)
@@ -180,7 +193,7 @@ function Home({
   const alerts = [
     ...full.map((captain) => ({
       title: 'دفتر ممتلئ',
-      body: `${captain.name} وصل إلى ${consumedCount(state, captain)} ورقة. الإسناد إليه يتوقف إلا بتجاوز مسجّل.`,
+      body: `${captain.name} دفتره ممتلئ. الإسناد إليه يتوقف إلا بتجاوز مسجّل.`,
       go: () => onOpenSection('captains'),
     })),
     ...late.map((order) => ({
@@ -194,22 +207,22 @@ function Home({
     {
       id: 'orders',
       label: 'طلبات اليوم',
-      value: String(state.orders.length),
-      detail: `${waiting.length} انتظار · ${assigned.length} انطلاق · ${completed.length} منتهية · ${cancelled.length} ملغاة`,
+      value: String(todays.length),
+      detail: `${todays.filter((order) => order.status === 'waiting').length} انتظار · ${assigned.length} انطلاق · ${todays.filter((order) => order.status === 'completed').length} منتهية · ${cancelled.length} ملغاة`,
       go: () => onOpenOrders({ tab: 'waiting' }),
     },
     {
       id: 'fees',
       label: 'أجور التوصيل',
       value: money(fees).replace(' ل.س', ''),
-      detail: 'ل.س للطلبات المنتهية. الحصة لم تُحصَّل بعد.',
+      detail: remaining === 0 ? 'ل.س للطلبات المنتهية. حصة المكتب محصّلة.' : `ل.س للطلبات المنتهية. الباقي على الكباتن ${money(remaining)}.`,
       go: () => onOpenOrders({ tab: 'completed' }),
     },
     {
       id: 'share',
-      label: 'حصة المكتب',
-      value: money(share).replace(' ل.س', ''),
-      detail: 'مستحقة عند إغلاق اليوم، وليست تحصيلاً.',
+      label: 'باقي على الكباتن',
+      value: money(remaining).replace(' ل.س', ''),
+      detail: collected > 0 ? `محصّل ${money(collected)}. حصة اليوم ${money(share)}.` : `حصة اليوم ${money(share)}، ولم تُحصَّل بعد.`,
       go: () => onOpenSection('collection'),
     },
     {
