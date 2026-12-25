@@ -280,7 +280,12 @@ h1 { font-size: 40px; line-height: 1.2; font-weight: 800; }
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
+.home-stats {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .stat {
+  width: 100%;
+  min-width: 0;
   border-radius: 22px;
   padding: 16px;
   min-height: 124px;
@@ -902,6 +907,7 @@ button.stat:hover { transform: translateY(-2px); }
 
 @media (max-width: 1100px) {
   .stats, .manager-stats { grid-template-columns: 1fr 1fr; }
+  .home-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .split, .orders-layout, .gate-roles { grid-template-columns: minmax(0, 1fr); }
   .order-list, .detail { min-height: 0; max-height: none; overflow: visible; }
   .detail { align-self: stretch; }
@@ -935,7 +941,7 @@ button.stat:hover { transform: translateY(-2px); }
   .main { min-width: 0; }
   .profile { display: none; }
   .nav-label { display: none; }
-  .stats, .manager-stats, .close-totals, .inventory-stats { grid-template-columns: 1fr; }
+  .stats, .manager-stats, .home-stats, .close-totals, .inventory-stats { grid-template-columns: 1fr; }
   .gate-card h1 { font-size: 32px; }
   .topbar { align-items: flex-start; flex-wrap: wrap; }
   .clock { font-size: 20px; }

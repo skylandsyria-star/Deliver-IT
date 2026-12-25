@@ -202,7 +202,6 @@ function Home({
   const assigned = todays.filter((order) => order.status === 'assigned')
   const completed = todays.filter((order) => order.status === 'completed' && order.closedAt != null)
   const cancelled = todays.filter((order) => order.status === 'cancelled')
-  const fees = completed.reduce((sum, order) => sum + order.fee, 0)
   const share = completed.reduce((sum, order) => sum + officeShare(order.fee), 0)
   const remaining = state.captains.reduce((sum, captain) => sum + captainBalance(state, captain.id), 0)
   const collected = officeProfit(state)
@@ -232,13 +231,6 @@ function Home({
       go: () => onOpenOrders({ tab: 'waiting' }),
     },
     {
-      id: 'fees',
-      label: 'أجور التوصيل',
-      value: money(fees).replace(' ل.س', ''),
-      detail: remaining === 0 ? 'ل.س للطلبات المنتهية. حصة المكتب محصّلة.' : `ل.س للطلبات المنتهية. الباقي على الكباتن ${money(remaining)}.`,
-      go: () => onOpenOrders({ tab: 'completed' }),
-    },
-    {
       id: 'share',
       label: 'باقي على الكباتن',
       value: money(remaining).replace(' ل.س', ''),
@@ -266,7 +258,7 @@ function Home({
         </div>
       </section>
 
-      <section className="stats" aria-label="مؤشرات اليوم">
+      <section className="stats home-stats" aria-label="مؤشرات اليوم">
         {stats.map((stat) => (
           <button key={stat.id} type="button" className="stat glass" data-testid={`stat-${stat.id}`} onClick={stat.go}>
             <p>{stat.label}</p>
