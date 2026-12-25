@@ -1,4 +1,5 @@
 import type { CommissionMode, CurrencyCode, DailyClosePolicy } from './policy'
+import { clockOk, shiftName } from './shifts'
 
 export type SessionRole = 'manager' | 'supervisor'
 
@@ -21,6 +22,9 @@ export type CompanySettings = {
   dayStart: string
   dayEnd: string
   dailyClosePolicy: DailyClosePolicy
+  city: string
+  latitude: number
+  longitude: number
 }
 
 export type CompanySettingsDraft = {
@@ -35,6 +39,9 @@ export type CompanySettingsDraft = {
   dayStart: string
   dayEnd: string
   dailyClosePolicy: DailyClosePolicy
+  city: string
+  latitude: string
+  longitude: string
 }
 
 export type CompanyAccount = {
@@ -49,6 +56,20 @@ export type CompanyAccount = {
     endsAt: number
   }
   supervisors: SupervisorAccount[]
+  shifts: ShiftSlot[]
+}
+
+export type ShiftSlot = {
+  id: string
+  start: string
+  end: string
+  label: string
+  createdAt: number
+}
+
+export type ShiftDraft = {
+  start: string
+  end: string
 }
 
 export type CompanyResult = { ok: true; company: CompanyAccount; message: string } | { ok: false; error: string }
@@ -66,6 +87,9 @@ export const DEFAULT_SETTINGS: CompanySettings = {
   dayStart: '00:00',
   dayEnd: '00:00',
   dailyClosePolicy: 'carry',
+  city: 'طرطوس',
+  latitude: 34.889,
+  longitude: 35.886,
 }
 
 export function createCompanySeed(now = Date.now()): CompanyAccount {
@@ -85,6 +109,7 @@ export function createCompanySeed(now = Date.now()): CompanyAccount {
       { id: 'desk-1', name: 'مشرف المكتب', phone: '0933500001', active: true },
       { id: 'desk-2', name: 'مشرف المساء', phone: '0933500002', active: true },
     ],
+    shifts: [],
   }
 }
 
@@ -146,6 +171,15 @@ export function tryUpdateCompany(company: CompanyAccount, draft: CompanySettings
   if (!/^\d{2}:\d{2}$/.test(dayStart) || !/^\d{2}:\d{2}$/.test(dayEnd)) {
     return { ok: false, error: 'حدّد ساعة بداية اليوم التشغيلي وساعة نهايته.' }
   }
+  const latitude = Number(clean(draft.latitude))
+  const longitude = Number(clean(draft.longitude))
+  const city = clean(draft.city) || 'موقع مخصص'
+  if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
+    return { ok: false, error: 'خط العرض رقم بين -90 و 90.' }
+  }
+  if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+    return { ok: false, error: 'خط الطول رقم بين -180 و 180.' }
+  }
   const dailyClosePolicy = draft.dailyClosePolicy === 'block' ? 'block' : 'carry'
   return {
     ok: true,
@@ -167,6 +201,9 @@ export function tryUpdateCompany(company: CompanyAccount, draft: CompanySettings
         dayStart,
         dayEnd,
         dailyClosePolicy,
+        city,
+        latitude,
+        longitude,
       },
     },
   }
@@ -186,6 +223,31 @@ export function tryAddSupervisor(company: CompanyAccount, draft: { name: string;
     company: {
       ...company,
       supervisors: [...company.supervisors, { id: `desk-${now}`, name, phone, active: true }],
+    },
+  }
+}
+
+export function tryAddShift(company: CompanyAccount, draft: ShiftDraft, now: number): CompanyResult {
+  const start = clean(draft.start)
+  const end = clean(draft.end)
+  if (!clockOk(start) || !clockOk(end)) {
+    return { ok: false, error: 'حدّد وقت البداية ووقت النهاية.' }
+  }
+  if (start === end) {
+    return { ok: false, error: 'وقت البداية ووقت النهاية متساويان. اختر وقتين مختلفين.' }
+  }
+  const label = shiftName(start, end)
+  if (!label) return { ok: false, error: 'حدّد وقت البداية ووقت النهاية.' }
+  const shifts = company.shifts ?? []
+  if (shifts.some((slot) => slot.label === label)) {
+    return { ok: false, error: 'هذه الفترة موجودة أصلاً بنفس الاسم.' }
+  }
+  return {
+    ok: true,
+    message: `أُضيفت الفترة «${label}». صارت متاحة لكل الكباتن.`,
+    company: {
+      ...company,
+      shifts: [...shifts, { id: `shift-${now}`, start, end, label, createdAt: now }],
     },
   }
 }

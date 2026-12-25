@@ -11,6 +11,7 @@ import {
 } from '../orders/logic'
 import { useOrders } from '../orders/store'
 import { currentDailyClosePolicy, operatingDayLabel, operatingDayYmd } from '../company/policy'
+import { useWindowScrollMemory } from '../ui/state'
 
 function statusLabel(remaining: number, paid: number, due: number) {
   if (remaining === 0 && paid === 0 && due === 0) return 'لا مستحق'
@@ -159,6 +160,7 @@ export function DayInventorySection({
   const [confirm, setConfirm] = useState(false)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   const [openDay, setOpenDay] = useState<string | null>(null)
+  useWindowScrollMemory(openDay ? `inventory:day:${openDay}` : 'inventory')
   const closed = cycleClosedToday(state, now)
   const live = dayInventory(state)
   const lastClose = state.closes?.[0]

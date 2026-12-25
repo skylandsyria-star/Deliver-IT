@@ -1,10 +1,12 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { applyPolicy } from './policy'
+import { clearPersistedPages } from '../ui/persist'
 import {
   COMPANY_KEY,
   DEFAULT_SETTINGS,
   SESSION_KEY,
   createCompanySeed,
+  tryAddShift,
   tryAddSupervisor,
   tryDeleteSupervisor,
   trySetSupervisorActive,
@@ -13,6 +15,8 @@ import {
   type CompanyResult,
   type CompanySettingsDraft,
   type SessionRole,
+  type ShiftDraft,
+  type ShiftSlot,
 } from './model'
 
 type CompanyApi = {
@@ -24,6 +28,7 @@ type CompanyApi = {
   addSupervisor: (draft: { name: string; phone: string }) => CompanyResult
   setSupervisorActive: (id: string, active: boolean) => CompanyResult
   deleteSupervisor: (id: string) => CompanyResult
+  addShift: (draft: ShiftDraft) => CompanyResult
 }
 
 const CompanyContext = createContext<CompanyApi | null>(null)
@@ -46,9 +51,19 @@ function normalizeCompany(parsed: Partial<CompanyAccount> & { version?: number }
       dayStart: /^\d{2}:\d{2}$/.test(settings.dayStart ?? '') ? settings.dayStart! : DEFAULT_SETTINGS.dayStart,
       dayEnd: /^\d{2}:\d{2}$/.test(settings.dayEnd ?? '') ? settings.dayEnd! : DEFAULT_SETTINGS.dayEnd,
       dailyClosePolicy: settings.dailyClosePolicy === 'block' ? 'block' : 'carry',
+      city: typeof settings.city === 'string' && settings.city.trim() ? settings.city : DEFAULT_SETTINGS.city,
+      latitude:
+        Number.isFinite(Number(settings.latitude)) && Math.abs(Number(settings.latitude)) <= 90
+          ? Number(settings.latitude)
+          : DEFAULT_SETTINGS.latitude,
+      longitude:
+        Number.isFinite(Number(settings.longitude)) && Math.abs(Number(settings.longitude)) <= 180
+          ? Number(settings.longitude)
+          : DEFAULT_SETTINGS.longitude,
     },
     subscription: parsed.subscription ?? seed.subscription,
     supervisors: parsed.supervisors,
+    shifts: Array.isArray(parsed.shifts) ? (parsed.shifts as ShiftSlot[]) : [],
   }
 }
 
@@ -95,11 +110,15 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
       company,
       role,
       enter: (next) => setRole(next),
-      leave: () => setRole(null),
+      leave: () => {
+        clearPersistedPages()
+        setRole(null)
+      },
       updateCompany: (draft) => commit(tryUpdateCompany(company, draft)),
       addSupervisor: (draft) => commit(tryAddSupervisor(company, draft, Date.now())),
       setSupervisorActive: (id, active) => commit(trySetSupervisorActive(company, id, active)),
       deleteSupervisor: (id) => commit(tryDeleteSupervisor(company, id)),
+      addShift: (draft) => commit(tryAddShift(company, draft, Date.now())),
     }
   }, [company, role])
 

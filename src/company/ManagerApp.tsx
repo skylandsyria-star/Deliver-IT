@@ -7,21 +7,26 @@ import { officeLabel } from './model'
 import { MANAGER_NAV, type ManagerSectionId } from './nav'
 import { ManagerSection } from './Sections'
 import { useCompany } from './store'
+import { WelcomePopup } from './Welcome'
+import { ThemeSwitcher } from '../theme'
+import { useWindowScrollMemory } from '../ui/state'
 
 export function ManagerApp() {
   const { company, leave } = useCompany()
   const [section, setSection] = useState<ManagerSectionId>('home')
+  const [welcome, setWelcome] = useState(true)
   const [ordersFocus, setOrdersFocus] = useState<OrdersFocus>(null)
   const [now, setNow] = useState(() => new Date())
   const clock = damascusNow(now)
   const current = MANAGER_NAV.find((item) => item.id === section) ?? MANAGER_NAV[0]
+  useWindowScrollMemory('dashboard', section === 'home' && !welcome)
 
   function openSection(id: ManagerSectionId) {
     setSection(id)
     if (id !== 'orders') setOrdersFocus(null)
   }
 
-  function openOrders(focus: NonNullable<OrdersFocus>) {
+  function openOrders(focus: OrdersFocus) {
     setOrdersFocus(focus)
     setSection('orders')
   }
@@ -29,6 +34,14 @@ export function ManagerApp() {
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 1000)
     return () => window.clearInterval(id)
+  }, [])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setWelcome(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
   }, [])
 
   return (
@@ -62,7 +75,7 @@ export function ManagerApp() {
                 className={item.id === section ? 'nav-item active' : 'nav-item'}
                 aria-current={item.id === section ? 'page' : undefined}
                 data-testid={`manager-nav-${item.id}`}
-                onClick={() => (item.id === 'orders' ? openOrders({ tab: 'waiting' }) : openSection(item.id))}
+                onClick={() => (item.id === 'orders' ? openOrders(null) : openSection(item.id))}
               >
                 <span>{item.label}</span>
                 <Icon name={item.icon} />
@@ -88,6 +101,7 @@ export function ManagerApp() {
               <p className="sub">{officeLabel(company)} · {clock.dateLabel}</p>
             </div>
             <div className="top-actions">
+              <ThemeSwitcher />
               <button type="button" className="chip" data-testid="manager-leave-top" onClick={leave}>
                 خروج
               </button>
@@ -106,6 +120,8 @@ export function ManagerApp() {
           )}
         </main>
       </div>
+
+      {welcome ? <WelcomePopup clock={clock.clock} onEnter={() => setWelcome(false)} /> : null}
     </div>
   )
 }

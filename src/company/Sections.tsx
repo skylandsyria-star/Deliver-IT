@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { commissionPolicyLabel, damascusWeek, damascusYmd, money } from '../data'
 import {
   captainBalance,
@@ -7,7 +7,9 @@ import {
   isFull,
   officeProfit,
   officeShare,
-  sheetEntries,
+  textMatches,
+  type Captain,
+  type Result,
 } from '../orders/logic'
 import { useOrders } from '../orders/store'
 import type { OrdersFocus } from '../orders/OrdersPage'
@@ -28,12 +30,16 @@ import type { ManagerSectionId } from './nav'
 import { DayInventorySection } from '../desk/Inventory'
 import {
   ActivitySection,
+  BookOpen,
   CaptainDayOrders,
   CollectionSection,
   CustomersSection,
   DebtsSection,
   ExpensesSection,
 } from '../desk/Sections'
+import { shiftName, shiftOptions, shiftLabel } from './shifts'
+import { CUSTOM_LOCATION, WEATHER_CITIES } from '../weather'
+import { ResetFilters, usePageState, useWindowScrollMemory } from '../ui/state'
 
 export function ManagerSection({
   section,
@@ -50,7 +56,7 @@ export function ManagerSection({
   if (section === 'captains') return <CaptainsSection />
   if (section === 'customers') return <CustomersSection onOpenOrders={onOpenOrders} />
   if (section === 'collection') {
-    return <CollectionSection onOpenOrders={onOpenOrders} closeAccounts={false} onCloseAccountsDone={() => undefined} readOnly />
+    return <CollectionSection closeAccounts={false} onCloseAccountsDone={() => undefined} readOnly />
   }
   if (section === 'inventory') return <DayInventorySection now={now} canClose={false} />
   if (section === 'debts') {
@@ -66,6 +72,7 @@ export function ManagerSection({
 function SupervisorsSection() {
   const companyApi = useCompany()
   const { company } = companyApi
+  useWindowScrollMemory('supervisors')
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
@@ -167,12 +174,21 @@ function SupervisorsSection() {
 function CaptainsSection() {
   const ordersApi = useOrders()
   const { state } = ordersApi
+  const { company } = useCompany()
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   const [pendingDelete, setPendingDelete] = useState<string | null>(null)
   const [ordersCaptainId, setOrdersCaptainId] = useState<string | null>(null)
+  const [shiftCaptainId, setShiftCaptainId] = useState<string | null>(null)
+  const { values: saved, set: save, reset: resetFilters } = usePageState('captains', { query: '' }, { url: { query: 'q' } })
+  const query = saved.query
+  const setQuery = (value: string) => save({ query: value })
   const ordersCaptain = state.captains.find((captain) => captain.id === ordersCaptainId) ?? null
+  const shiftCaptain = state.captains.find((captain) => captain.id === shiftCaptainId) ?? null
+  const shifts = company.shifts ?? []
+  const visibleCaptains = state.captains.filter((captain) => textMatches([captain.name, captain.phone], query))
+  useWindowScrollMemory(ordersCaptainId ? `captains:orders:${ordersCaptainId}` : 'captains')
 
   if (ordersCaptain) {
     return <CaptainDayOrders captainId={ordersCaptain.id} captainName={ordersCaptain.name} onBack={() => setOrdersCaptainId(null)} />
@@ -217,100 +233,336 @@ function CaptainsSection() {
         </div>
       </form>
 
-      <div className="ledger-grid">
-        {state.captains.map((captain) => {
-          const used = consumedCount(state, captain)
-          const entries = sheetEntries(state, captain)
-          const limit = currentBookLimit()
-          const ratio = Math.min(100, Math.round((used / limit) * 100))
-          return (
-            <article key={captain.id} className="book glass">
-              <div className="book-head">
-                <span>
-                  <strong>{captain.name}</strong>
-                  <small className="num">{captain.phone}</small>
-                </span>
-                <em className={captain.active ? 'tag ok' : 'tag stop'}>{captain.active ? 'نشط' : 'موقوف'}</em>
-              </div>
-              <p className="book-meta">
-                دفتر <b className="num">{captain.bookNumber}</b>
-                {isFull(state, captain) ? <span className="tag stop">دفتر ممتلئ</span> : null}
-              </p>
-              <div className="meter" role="meter" aria-valuenow={used} aria-valuemin={0} aria-valuemax={limit}>
-                <span style={{ width: `${ratio}%` }} />
-              </div>
-              <p className="book-count num">
-                {used}/{limit}
-                <small>متبقي {Math.max(0, limit - used)}</small>
-              </p>
-              <p className="fine">دين للمكتب: {money(captainBalance(state, captain.id))}</p>
-              <div className="book-body">
-                <ul>
-                  {entries.length === 0 ? <li>لا أوراق مربوطة بطلبات في هذا الدفتر.</li> : null}
-                  {entries.map((entry) => (
-                    <li key={entry.number}>
-                      <b className="num">#{entry.number}</b>
-                      <span>{entry.pickup} ← {entry.dropoff}</span>
-                      <small className="num">{money(entry.fee)}</small>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              {captain.previousBooks.length > 0 ? (
-                <p className="fine">
-                  دفاتر سابقة: {captain.previousBooks.map((book) => `${book.number} (${book.consumed})`).join(' · ')}
-                </p>
-              ) : null}
-              <button
-                type="button"
-                className="btn ghost"
-                data-testid={`manager-captain-orders-${captain.id}`}
-                onClick={() => setOrdersCaptainId(captain.id)}
-              >
-                طلباته
-              </button>
-              <div className="row-actions">
-                <button
-                  type="button"
-                  className="btn ghost"
-                  data-testid={`toggle-captain-${captain.id}`}
-                  onClick={() => report(ordersApi.setCaptainActive(captain.id, !captain.active))}
-                >
-                  {captain.active ? 'إيقاف' : 'تفعيل'}
-                </button>
-                <button
-                  type="button"
-                  className="btn danger"
-                  data-testid={`delete-captain-${captain.id}`}
-                  onClick={() => setPendingDelete(captain.id)}
-                >
-                  حذف
-                </button>
-              </div>
-              {pendingDelete === captain.id ? (
-                <div className="confirm">
-                  <p>حذف {captain.name}؟ إذا كان مرتبطاً بطلبات سيُرفض الحذف.</p>
-                  <div className="row-actions">
-                    <button type="button" className="btn ghost" onClick={() => setPendingDelete(null)}>تراجع</button>
-                    <button
-                      type="button"
-                      className="btn danger"
-                      data-testid={`confirm-delete-captain-${captain.id}`}
-                      onClick={() => {
-                        report(ordersApi.deleteCaptain(captain.id))
-                        setPendingDelete(null)
-                      }}
-                    >
-                      تأكيد الحذف
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-            </article>
-          )
-        })}
+      <ShiftPanel />
+
+      <label className="search live-search">
+        <span>بحث عن كابتن</span>
+        <input
+          data-testid="manager-captains-search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="اكتب اسم الكابتن"
+          autoComplete="off"
+        />
+      </label>
+      <ResetFilters show={query.trim() !== ''} onReset={resetFilters} testId="manager-captains-reset-filters" />
+
+      <div className="captains-wrap glass">
+        {state.captains.length === 0 ? (
+          <p className="empty captains-empty">لا كباتن بعد. أضف كابتن من النموذج أعلاه.</p>
+        ) : visibleCaptains.length === 0 ? (
+          <p className="empty captains-empty">لا كباتن بهذا الاسم.</p>
+        ) : (
+          <table className="captains-table managers-captains-table" data-testid="manager-captains-table">
+            <thead>
+              <tr>
+                <th scope="col">الكابتن</th>
+                <th scope="col">الحالة</th>
+                <th scope="col">الدفتر</th>
+                <th scope="col">الصرف</th>
+                <th scope="col">الدين للمكتب</th>
+                <th scope="col">المناوبة</th>
+                <th scope="col">الإجراءات</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleCaptains.map((captain) => {
+                const used = consumedCount(state, captain)
+                const limit = currentBookLimit()
+                const ratio = Math.min(100, Math.round((used / limit) * 100))
+                const shift = shiftLabel(shifts, captain.shiftId)
+                return (
+                  <tr key={captain.id} data-testid={`manager-captain-row-${captain.id}`}>
+                    <td data-label="الكابتن">
+                      <strong>{captain.name}</strong>
+                      <small className="num">{captain.phone}</small>
+                    </td>
+                    <td data-label="الحالة">
+                      <em className={captain.active ? 'tag ok' : 'tag stop'}>{captain.active ? 'نشط' : 'موقوف'}</em>
+                    </td>
+                    <td data-label="الدفتر">
+                      <b className="num">{captain.bookNumber}</b>
+                      {isFull(state, captain) ? <span className="tag stop">ممتلئ</span> : null}
+                    </td>
+                    <td data-label="الصرف">
+                      <div className="captain-usage">
+                        <div className="meter" role="meter" aria-valuenow={used} aria-valuemin={0} aria-valuemax={limit} aria-label={`صرف دفتر ${captain.name}`}>
+                          <span style={{ width: `${ratio}%` }} />
+                        </div>
+                        <span className="num">{used}/{limit}</span>
+                      </div>
+                    </td>
+                    <td data-label="الدين للمكتب" className="num captain-debt">
+                      {money(captainBalance(state, captain.id))}
+                    </td>
+                    <td data-label="المناوبة">
+                      {shift ? <span className="tag shift">{shift}</span> : <span className="muted">بدون مناوبة</span>}
+                    </td>
+                    <td data-label="الإجراءات">
+                      <div className="captain-actions">
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          data-testid={`shift-captain-${captain.id}`}
+                          onClick={() => setShiftCaptainId(captain.id)}
+                        >
+                          المناوبة
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          data-testid={`manager-captain-orders-${captain.id}`}
+                          onClick={() => setOrdersCaptainId(captain.id)}
+                        >
+                          طلباته
+                        </button>
+                        <BookOpen
+                          captainId={captain.id}
+                          empty={used === 0}
+                          onOpen={() => report(ordersApi.openBook(captain.id))}
+                        />
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          data-testid={`toggle-captain-${captain.id}`}
+                          onClick={() => report(ordersApi.setCaptainActive(captain.id, !captain.active))}
+                        >
+                          {captain.active ? 'إيقاف' : 'تفعيل'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn danger"
+                          data-testid={`delete-captain-${captain.id}`}
+                          onClick={() => setPendingDelete(captain.id)}
+                        >
+                          حذف
+                        </button>
+                      </div>
+                      {pendingDelete === captain.id ? (
+                        <div className="confirm">
+                          <p>حذف {captain.name}؟ إذا كان مرتبطاً بطلبات سيُرفض الحذف.</p>
+                          <div className="row-actions">
+                            <button type="button" className="btn ghost" onClick={() => setPendingDelete(null)}>تراجع</button>
+                            <button
+                              type="button"
+                              className="btn danger"
+                              data-testid={`confirm-delete-captain-${captain.id}`}
+                              onClick={() => {
+                                report(ordersApi.deleteCaptain(captain.id))
+                                setPendingDelete(null)
+                              }}
+                            >
+                              تأكيد الحذف
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        )}
       </div>
+      {shiftCaptain ? (
+        <ShiftDialog
+          captain={shiftCaptain}
+          onClose={() => setShiftCaptainId(null)}
+          onSaved={(result) => {
+            setShiftCaptainId(null)
+            report(result)
+          }}
+        />
+      ) : null}
     </section>
+  )
+}
+
+function ShiftPanel() {
+  const companyApi = useCompany()
+  const [kind, setKind] = useState<'morning' | 'evening' | 'custom'>('morning')
+  const [start, setStart] = useState('')
+  const [end, setEnd] = useState('')
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
+  const preview = start && end ? shiftName(start, end) : null
+
+  return (
+    <article className="panel glass shift-panel" data-testid="shift-panel" aria-label="إضافة نوبات">
+      <header>
+        <h2>إضافة نوبات</h2>
+        <span>النوبات تظهر للمشرف والمناوبة تُسند من زر «المناوبة».</span>
+      </header>
+      <div className="segments" role="tablist" aria-label="نوع النوبة">
+        {(
+          [
+            ['morning', 'صباحي'],
+            ['evening', 'مسائي'],
+            ['custom', 'محدد'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={kind === id}
+            className={kind === id ? 'chip active' : 'chip'}
+            data-testid={`shift-kind-${id}`}
+            onClick={() => setKind(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {kind === 'custom' ? (
+        <form
+          className="shift-custom"
+          data-testid="shift-custom-form"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const result = companyApi.addShift({ start, end })
+            setNotice(result.ok ? { tone: 'ok', text: result.message } : { tone: 'bad', text: result.error })
+            if (result.ok) {
+              setStart('')
+              setEnd('')
+            }
+          }}
+        >
+          <label>
+            من الساعة
+            <input
+              type="time"
+              data-testid="shift-start"
+              value={start}
+              onChange={(event) => setStart(event.target.value)}
+            />
+          </label>
+          <label>
+            إلى الساعة
+            <input
+              type="time"
+              data-testid="shift-end"
+              value={end}
+              onChange={(event) => setEnd(event.target.value)}
+            />
+          </label>
+          <p className="fine shift-preview" data-testid="shift-preview">
+            {preview ? `الاسم: ${preview}` : 'حدّد وقت البداية والنهاية ليُقرأ الاسم تلقائياً.'}
+          </p>
+          <button type="submit" className="btn primary" data-testid="save-shift">حفظ</button>
+        </form>
+      ) : (
+        <p className="fine">
+          {kind === 'morning' ? 'النوبة الصباحية ثابتة ومتاحة لكل الكباتن.' : 'النوبة المسائية ثابتة ومتاحة لكل الكباتن.'}
+        </p>
+      )}
+      {notice ? <p className={`banner ${notice.tone}`} role="status">{notice.text}</p> : null}
+      {(companyApi.company.shifts ?? []).length > 0 ? (
+        <ul className="shift-list" data-testid="shift-list">
+          {companyApi.company.shifts.map((slot) => (
+            <li key={slot.id}>
+              <span className="tag shift">{slot.label}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </article>
+  )
+}
+
+function ShiftDialog({
+  captain,
+  onClose,
+  onSaved,
+}: {
+  captain: Captain
+  onClose: () => void
+  onSaved: (result: Result) => void
+}) {
+  const companyApi = useCompany()
+  const ordersApi = useOrders()
+  const options = shiftOptions(companyApi.company.shifts ?? [])
+  const [value, setValue] = useState(captain.shiftId ?? '')
+  const [error, setError] = useState('')
+  const first = useRef<HTMLInputElement>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+
+  useEffect(() => {
+    first.current?.focus()
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') closeRef.current()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
+  return (
+    <div
+      className="scrim"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <section
+        className="modal glass pay-modal shift-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="shift-title"
+        data-testid="shift-dialog"
+      >
+        <h2 id="shift-title">مناوبة {captain.name}</h2>
+        <p className="fine">اختر نوبة ثم اضغط حفظ. تظهر النتيجة فوراً في حساب المشرف.</p>
+        <div className="shift-options" role="radiogroup" aria-label="خيارات المناوبة">
+          <label className={value === '' ? 'shift-option current' : 'shift-option'}>
+            <input
+              ref={first}
+              type="radio"
+              name="captain-shift"
+              value=""
+              checked={value === ''}
+              onChange={() => setValue('')}
+            />
+            <span>بدون مناوبة</span>
+          </label>
+          {options.map((option) => (
+            <label key={option.id} className={value === option.id ? 'shift-option current' : 'shift-option'}>
+              <input
+                type="radio"
+                name="captain-shift"
+                value={option.id}
+                data-testid={`shift-option-${option.id}`}
+                checked={value === option.id}
+                onChange={() => setValue(option.id)}
+              />
+              <span>{option.label}</span>
+              <em>{option.kind === 'custom' ? 'محدد' : 'ثابت'}</em>
+            </label>
+          ))}
+        </div>
+        {error ? <p className="banner bad" role="alert">{error}</p> : null}
+        <div className="row-actions">
+          <button type="button" className="btn ghost" data-testid="shift-cancel" onClick={onClose}>
+            تراجع
+          </button>
+          <button
+            type="button"
+            className="btn primary"
+            data-testid="shift-save"
+            onClick={() => {
+              const result = ordersApi.setCaptainShift(captain.id, value || null)
+              if (!result.ok) {
+                setError(result.error)
+                return
+              }
+              onSaved(result)
+            }}
+          >
+            حفظ
+          </button>
+        </div>
+      </section>
+    </div>
   )
 }
 
@@ -327,7 +579,14 @@ function inReportPeriod(stamp: number, period: ReportPeriod, now: number) {
 
 function ReportsSection({ now, onOpen }: { now: number; onOpen: (section: ManagerSectionId) => void }) {
   const { state } = useOrders()
-  const [period, setPeriod] = useState<ReportPeriod>('day')
+  const { values: saved, set: save, reset: resetFilters } = usePageState(
+    'reports',
+    { period: 'day' },
+    { url: { period: 'period' }, allowed: { period: ['day', 'week', 'month'] } },
+  )
+  const period = saved.period as ReportPeriod
+  const setPeriod = (value: ReportPeriod) => save({ period: value })
+  useWindowScrollMemory('reports')
   const todays = currentCycleOrders(state)
   const completed = state.orders.filter(
     (order) => order.status === 'completed' && order.closedAt != null && inReportPeriod(order.closedAt, period, now),
@@ -380,6 +639,7 @@ function ReportsSection({ now, onOpen }: { now: number; onOpen: (section: Manage
             {label}
           </button>
         ))}
+        <ResetFilters show={period !== 'day'} onReset={resetFilters} testId="manager-reports-reset-filters" />
       </div>
       <article className="panel glass">
         <ul>
@@ -419,6 +679,7 @@ function ReportsSection({ now, onOpen }: { now: number; onOpen: (section: Manage
 
 function SubscriptionSection({ now }: { now: number }) {
   const { company } = useCompany()
+  useWindowScrollMemory('subscription')
   const daysLeft = remainingDays(company.subscription.endsAt, now)
   const date = (value: number) =>
     new Intl.DateTimeFormat('ar-SY', {
@@ -463,6 +724,7 @@ function SubscriptionSection({ now }: { now: number }) {
 function SettingsSection() {
   const companyApi = useCompany()
   const { company } = companyApi
+  useWindowScrollMemory('settings')
   const [name, setName] = useState(company.name)
   const [office, setOffice] = useState(company.office)
   const [currency, setCurrency] = useState<CurrencyCode>(company.settings.currency)
@@ -474,11 +736,21 @@ function SettingsSection() {
   const [dayStart, setDayStart] = useState(company.settings.dayStart)
   const [dayEnd, setDayEnd] = useState(company.settings.dayEnd)
   const [dailyClosePolicy, setDailyClosePolicy] = useState<DailyClosePolicy>(company.settings.dailyClosePolicy)
+  const [city, setCity] = useState(company.settings.city)
+  const [latitude, setLatitude] = useState(String(company.settings.latitude))
+  const [longitude, setLongitude] = useState(String(company.settings.longitude))
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
+
+  function syncCity(lat: string, lon: string) {
+    const nextLat = Number(lat)
+    const nextLon = Number(lon)
+    const found = WEATHER_CITIES.find((item) => Math.abs(item.latitude - nextLat) < 0.001 && Math.abs(item.longitude - nextLon) < 0.001)
+    setCity(found ? found.name : CUSTOM_LOCATION)
+  }
 
   return (
     <section className="desk" data-testid="manager-settings" aria-label="إعدادات الشركة">
-      <p className="banner">المدير يتحكم بإعدادات الشركة: الاسم، العملة، طريقة العمولة، سعر الصرف، حد الدفتر، اليوم التشغيلي، وسياسة الإغلاق اليومي.</p>
+      <p className="banner">المدير يتحكم بإعدادات الشركة: الاسم، العملة، طريقة العمولة، سعر الصرف، حد الدفتر، اليوم التشغيلي، سياسة الإغلاق اليومي، وموقع الطقس.</p>
       {notice ? <p className={`banner ${notice.tone}`} role="status">{notice.text}</p> : null}
       <form
         className="composer glass panel"
@@ -497,6 +769,9 @@ function SettingsSection() {
             dayStart,
             dayEnd,
             dailyClosePolicy,
+            city,
+            latitude,
+            longitude,
           })
           setNotice(result.ok ? { tone: 'ok', text: result.message } : { tone: 'bad', text: result.error })
         }}
@@ -596,6 +871,56 @@ function SettingsSection() {
             <option value="block">منع الإغلاق إذا بقي مبلغ على أي كابتن</option>
           </select>
         </label>
+        <label>
+          مدينة موقع الطقس
+          <select
+            data-testid="company-weather-city"
+            value={city}
+            onChange={(event) => {
+              const next = event.target.value
+              setCity(next)
+              const found = WEATHER_CITIES.find((item) => item.name === next)
+              if (found) {
+                setLatitude(String(found.latitude))
+                setLongitude(String(found.longitude))
+              }
+            }}
+          >
+            {WEATHER_CITIES.map((item) => (
+              <option key={item.name} value={item.name}>{item.name}</option>
+            ))}
+            <option value={CUSTOM_LOCATION}>{CUSTOM_LOCATION}</option>
+          </select>
+        </label>
+        <label>
+          خط العرض (Latitude)
+          <input
+            data-testid="company-latitude"
+            dir="ltr"
+            inputMode="decimal"
+            value={latitude}
+            onChange={(event) => {
+              setLatitude(event.target.value)
+              syncCity(event.target.value, longitude)
+            }}
+          />
+        </label>
+        <label>
+          خط الطول (Longitude)
+          <input
+            data-testid="company-longitude"
+            dir="ltr"
+            inputMode="decimal"
+            value={longitude}
+            onChange={(event) => {
+              setLongitude(event.target.value)
+              syncCity(latitude, event.target.value)
+            }}
+          />
+        </label>
+        <p className="fine">
+          موقع الطقس يُستخدم في واجهة الترحيب عند فتح النظام. اختر مدينة أو عدّل الإحداثيات مباشرة. إذا تعذّر جلب الطقس يظهر الترحيب بدون بيانات الطقس ولا يتوقف الدخول.
+        </p>
         <p className="fine">
           المبالغ تُحفظ بالليرة. إذا اخترت الدولار تُعرض بعد القسمة على سعر الصرف. العملة الحالية: {currencyLabel(company.settings.currency)}.
           حصة المكتب الحالية: {commissionPolicyLabel()}. تغيير الطريقة أو القيمة يعيد حساب الحصص والتحصيل والربح لكل الطلبات المنتهية الظاهرة، السابقة واللاحقة.
@@ -623,6 +948,10 @@ function SettingsSection() {
           <li>
             <b>الإغلاق اليومي</b>
             <span>{dailyClosePolicyLabel(company.settings.dailyClosePolicy)}</span>
+          </li>
+          <li>
+            <b>موقع الطقس</b>
+            <span>{company.settings.city} · {company.settings.latitude}, {company.settings.longitude}</span>
           </li>
         </ul>
       </article>

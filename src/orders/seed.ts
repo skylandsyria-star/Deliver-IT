@@ -1,6 +1,7 @@
 import { stampDesk } from '../desk/demo.ts'
 import { operatingWindow } from '../company/policy.ts'
-import { BOOK_LIMIT, EMPTY_CYCLE, officeShare, type OfficeState, type Order } from './logic.ts'
+import { BOOK_LIMIT, EMPTY_CYCLE, customersFromOrders, officeShare, type OfficeState, type Order } from './logic.ts'
+import { IMPORTED_CUSTOMERS } from './imported-customers.ts'
 
 const minute = 60
 
@@ -397,8 +398,10 @@ export function createSeed(now = Date.now()): OfficeState {
   const babToumaDue = cycleDue('bab-touma')
 
   return {
-    version: 6,
+    version: 8,
     nextNumber: 1046,
+    customers: [...IMPORTED_CUSTOMERS, ...customersFromOrders(orders)],
+    customerCategories: [],
     payments: [
       ...(shaalanDue > 0 ? [{ id: 'pay-shaalan-full', captainId: 'shaalan', amount: shaalanDue, at: now - 30 * 60 * 1000 }] : []),
       ...(babToumaDue > 1000 ? [{ id: 'pay-bab-partial', captainId: 'bab-touma', amount: 1000, at: now - 20 * 60 * 1000 }] : []),
@@ -416,6 +419,7 @@ export function createSeed(now = Date.now()): OfficeState {
         bookNumber: '12',
         openingConsumed: 18,
         previousBooks: [{ number: '11', consumed: BOOK_LIMIT, closedAt: ago(2 * 24 * 60 * minute) }],
+        shiftId: 'morning',
       },
       {
         id: 'bab-touma',
@@ -426,6 +430,7 @@ export function createSeed(now = Date.now()): OfficeState {
         bookNumber: '9',
         openingConsumed: 4,
         previousBooks: [],
+        shiftId: 'morning',
       },
       {
         id: 'shaalan',
@@ -436,6 +441,7 @@ export function createSeed(now = Date.now()): OfficeState {
         bookNumber: '3',
         openingConsumed: 0,
         previousBooks: [],
+        shiftId: 'evening',
       },
       {
         id: 'kafr-souseh',
@@ -446,6 +452,7 @@ export function createSeed(now = Date.now()): OfficeState {
         bookNumber: '21',
         openingConsumed: BOOK_LIMIT,
         previousBooks: [],
+        shiftId: 'evening',
       },
       {
         id: 'malki',
@@ -456,6 +463,7 @@ export function createSeed(now = Date.now()): OfficeState {
         bookNumber: '7',
         openingConsumed: 40,
         previousBooks: [],
+        shiftId: 'morning',
       },
     ],
     orders,

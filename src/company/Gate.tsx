@@ -1,5 +1,6 @@
 import { Icon } from '../icons'
 import { useCompany } from './store'
+import { ThemeSwitcher } from '../theme'
 
 export function Gate() {
   const { company, enter } = useCompany()
@@ -16,6 +17,9 @@ export function Gate() {
 
       <div className="gate">
         <section className="gate-card glass">
+          <div className="gate-theme">
+            <ThemeSwitcher />
+          </div>
           <p className="pill">
             <i />
             DeliverIT · دخول تجريبي

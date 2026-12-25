@@ -14,6 +14,7 @@ import {
   type Result,
 } from './logic'
 import { useOrders } from './store'
+import { ResetFilters, useElementScrollMemory, usePageState, useWindowScrollMemory } from '../ui/state'
 
 const TABS: OrderStatus[] = ['waiting', 'assigned', 'completed', 'cancelled']
 
@@ -28,14 +29,30 @@ export type OrdersFocus = {
 export function OrdersPage({ now, focus, readOnly = false }: { now: number; focus: OrdersFocus; readOnly?: boolean }) {
   const ordersApi = useOrders()
   const { state } = ordersApi
-  const [tab, setTab] = useState<OrderStatus>('waiting')
-  const [query, setQuery] = useState('')
+  const { values: saved, set: save, reset: resetFilters } = usePageState(
+    'orders',
+    { tab: 'waiting', query: '', browseAll: '0' },
+    {
+      url: { query: 'q', tab: 'tab', browseAll: 'all' },
+      allowed: { tab: TABS, browseAll: ['0', '1'] },
+    },
+  )
+  const tab = saved.tab as OrderStatus
+  const query = saved.query
+  const browseAll = saved.browseAll === '1'
+  const setTab = (next: OrderStatus) => save({ tab: next })
+  const setQuery = (next: string) => save({ query: next })
+  const setBrowseAll = (next: boolean) => save({ browseAll: next ? '1' : '0' })
   const [selected, setSelected] = useState<number | null>(null)
   const [compose, setCompose] = useState(false)
-  const [browseAll, setBrowseAll] = useState(false)
   const [resetConfirm, setResetConfirm] = useState(false)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   const [seenFocus, setSeenFocus] = useState<OrdersFocus>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const searching = query.trim().length > 0
+  const filtersActive = searching || tab !== 'waiting' || browseAll
+  useWindowScrollMemory('orders')
+  useElementScrollMemory('orders-list', listRef, true)
 
   if (focus !== seenFocus) {
     setSeenFocus(focus)
@@ -89,7 +106,6 @@ export function OrdersPage({ now, focus, readOnly = false }: { now: number; focu
     return result
   }
 
-  const searching = query.trim().length > 0
   const rows = searching
     ? matchingOrders(state, query, browseAll ? undefined : tab)
     : ordersByStatus(state, tab)
@@ -154,6 +170,15 @@ export function OrdersPage({ now, focus, readOnly = false }: { now: number; focu
             )
           })}
         </div>
+        <ResetFilters
+          show={filtersActive}
+          testId="orders-reset-filters"
+          onReset={() => {
+            resetFilters()
+            setSelected(null)
+            setCompose(false)
+          }}
+        />
         {readOnly ? null : (
         <button
           type="button"
@@ -206,7 +231,7 @@ export function OrdersPage({ now, focus, readOnly = false }: { now: number; focu
       ) : null}
 
       <div className="orders-layout">
-        <div className="panel glass order-list">
+        <div className="panel glass order-list" ref={listRef}>
           <header>
             <h2>{searching && browseAll ? 'نتائج البحث' : STATUS_LABEL[tab]}</h2>
             <span>
@@ -224,7 +249,7 @@ export function OrdersPage({ now, focus, readOnly = false }: { now: number; focu
           ) : (
             <ul>
               {rows.map((order) => (
-                <li key={order.number}>
+                <li key={order.number} className={order.status === 'cancelled' && !readOnly ? 'order-item with-action' : 'order-item'}>
                   <button
                     type="button"
                     className={active?.number === order.number ? 'order-row current' : 'order-row'}
@@ -245,6 +270,19 @@ export function OrdersPage({ now, focus, readOnly = false }: { now: number; focu
                     </span>
                     <WaitMark order={order} now={now} />
                   </button>
+                  {order.status === 'cancelled' && !readOnly ? (
+                    <button
+                      type="button"
+                      className="btn ghost restore-btn"
+                      data-testid={`restore-${order.number}`}
+                      onClick={() => {
+                        const result = ordersApi.restoreOrder(order.number)
+                        apply(result)
+                      }}
+                    >
+                      استعادة
+                    </button>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -283,6 +321,11 @@ export function OrdersPage({ now, focus, readOnly = false }: { now: number; focu
               }}
               onCancel={(reason, consume) => {
                 const result = ordersApi.cancelOrder(active.number, reason, consume)
+                apply(result)
+                return result
+              }}
+              onRestore={() => {
+                const result = ordersApi.restoreOrder(active.number)
                 apply(result)
                 return result
               }}
@@ -491,6 +534,7 @@ function OrderDetail({
   onUpdateFee,
   onComplete,
   onCancel,
+  onRestore,
 }: {
   order: Order
   readOnly?: boolean
@@ -498,6 +542,7 @@ function OrderDetail({
   onUpdateFee: (fee: string) => Result
   onComplete: () => Result
   onCancel: (reason: string, consume: boolean) => Result
+  onRestore: () => Result
 }) {
   const { state } = useOrders()
   const captain = findCaptain(state, order.captainId)
@@ -626,6 +671,23 @@ function OrderDetail({
       {order.cancelReason ? <p className="banner mid">سبب الإلغاء: {order.cancelReason}</p> : null}
       {order.status === 'cancelled' ? (
         <p className="fine">{order.consumeSheet ? 'استُهلكت ورقة من الدفتر.' : 'لم تُستهلك ورقة.'}</p>
+      ) : null}
+
+      {!readOnly && order.status === 'cancelled' ? (
+        <div className="composer restore-box">
+          <p className="fine">الاستعادة تعيد الطلب إلى قائمة الانتظار بلا كابتن، ويصبح جاهزاً للإسناد فوراً.</p>
+          <button
+            type="button"
+            className="btn primary"
+            data-testid={`restore-detail-${order.number}`}
+            onClick={() => {
+              const result = onRestore()
+              setError(result.ok ? '' : result.error)
+            }}
+          >
+            استعادة الطلب
+          </button>
+        </div>
       ) : null}
 
       {!readOnly && (order.status === 'waiting' || order.status === 'assigned') ? (

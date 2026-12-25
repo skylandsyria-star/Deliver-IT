@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
-import { FEATURES, NAV, SHORTCUTS, damascusGreeting, damascusNow, money, waitLabel, waitTone, type DeskFocus, type SectionId } from './data'
-import { operatingDayLabel, operatingOpenLabel } from './company/policy'
+import { Component, useEffect, useState, type ReactNode } from 'react'
+import { NAV, SHORTCUTS, damascusGreeting, damascusNow, money, waitLabel, waitTone, type DeskFocus, type SectionId } from './data'
+import { operatingOpenLabel } from './company/policy'
 import { Icon } from './icons'
 import { SectionView } from './desk/Sections'
 import { OrdersPage, type OrdersFocus } from './orders/OrdersPage'
@@ -10,14 +10,49 @@ import { Gate } from './company/Gate'
 import { ManagerApp } from './company/ManagerApp'
 import { officeLabel } from './company/model'
 import { CompanyProvider, useCompany } from './company/store'
+import { WelcomePopup } from './company/Welcome'
+import { ThemeProvider, ThemeSwitcher } from './theme'
+import { useWindowScrollMemory } from './ui/state'
+
+class ErrorBoundary extends Component<{ children: ReactNode }, { broken: boolean }> {
+  state = { broken: false }
+
+  static getDerivedStateFromError() {
+    return { broken: true }
+  }
+
+  render() {
+    if (this.state.broken) {
+      return (
+        <div className="stage">
+          <div className="app">
+            <section className="desk">
+              <p className="banner bad" role="alert">
+                حدث خطأ غير متوقع في التطبيق. بياناتك المحفوظة لم تُحذف. اضغط الزر لإعادة التحميل.
+              </p>
+              <button type="button" className="btn primary" onClick={() => window.location.reload()}>
+                إعادة التحميل
+              </button>
+            </section>
+          </div>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 export default function App() {
   return (
-    <OrdersProvider>
-      <CompanyProvider>
-        <Root />
-      </CompanyProvider>
-    </OrdersProvider>
+    <ErrorBoundary>
+      <ThemeProvider>
+        <OrdersProvider>
+          <CompanyProvider>
+            <Root />
+          </CompanyProvider>
+        </OrdersProvider>
+      </ThemeProvider>
+    </ErrorBoundary>
   )
 }
 
@@ -52,6 +87,7 @@ function Shell() {
 
   const clock = damascusNow(now)
   const current = NAV.find((item) => item.id === section) ?? NAV[0]
+  useWindowScrollMemory('home', section === 'home' && !welcome)
 
   function openSection(id: SectionId, nextDesk: DeskFocus = null) {
     setSection(id)
@@ -113,7 +149,16 @@ function Shell() {
                 className={item.id === section ? 'nav-item active' : 'nav-item'}
                 aria-current={item.id === section ? 'page' : undefined}
                 data-testid={`nav-${item.id}`}
-                onClick={() => (item.id === 'orders' ? openOrders({ tab: 'waiting' }) : openSection(item.id))}
+                onClick={() => {
+                  if (item.id === 'orders') {
+                    setFocus(null)
+                    setDeskFocus(null)
+                    setSection('orders')
+                    setWelcome(false)
+                  } else {
+                    openSection(item.id)
+                  }
+                }}
               >
                 <span>{item.label}</span>
                 <Icon name={item.icon} />
@@ -139,6 +184,7 @@ function Shell() {
               <p className="sub">{office} · {clock.dateLabel}</p>
             </div>
             <div className="top-actions">
+              <ThemeSwitcher />
               <button type="button" className="chip" data-testid="supervisor-leave-top" onClick={leave}>
                 خروج
               </button>
@@ -174,7 +220,7 @@ function Shell() {
         </main>
       </div>
 
-      {welcome ? <Welcome onEnter={() => setWelcome(false)} onClose={() => setWelcome(false)} /> : null}
+      {welcome ? <WelcomePopup clock={clock.clock} onEnter={() => setWelcome(false)} /> : null}
     </div>
   )
 }
@@ -352,50 +398,3 @@ function Home({
   )
 }
 
-function Welcome({ onEnter, onClose }: { onEnter: () => void; onClose: () => void }) {
-  return (
-    <div className="scrim">
-      <section className="modal glass" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
-        <header className="modal-head">
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="إغلاق">
-            <Icon name="close" />
-          </button>
-          <p className="pill">
-            <i />
-            DeliverIT · سحابي
-          </p>
-        </header>
-
-        <h2 id="welcome-title">مرحباً</h2>
-        <p className="lead">أهلاً بك في نظام تشغيل مكاتب التوصيل.</p>
-        <p>
-          من هنا يُدار المكتب كله: تسجيل الطلب، انتظاره، إسناده إلى كابتن، ثم إغلاق حساب
-          ذلك الكابتن حين ينهي ورديته. المكتب يتابع حصته والديون والمصروفات من شاشة عربية واحدة.
-        </p>
-
-        <ul className="features">
-          {FEATURES.map((feature) => (
-            <li key={feature} className="glass-soft">
-              <span>{feature}</span>
-              <i />
-            </li>
-          ))}
-        </ul>
-
-        <p className="fine">
-          ثمن مشتريات الزبون يبقى خارج الحسابات. الكابتن يحصّله بنفسه، والنظام يحسب أجرة التوصيل فقط.
-          اليوم التشغيلي {operatingDayLabel()}.
-        </p>
-
-        <div className="modal-actions">
-          <button type="button" className="btn ghost" data-testid="welcome-later" onClick={onClose}>
-            لاحقاً
-          </button>
-          <button type="button" className="btn primary" data-testid="welcome-enter" onClick={onEnter}>
-            ادخل إلى الرئيسية
-          </button>
-        </div>
-      </section>
-    </div>
-  )
-}

@@ -43,6 +43,7 @@ export type Captain = {
   bookNumber: string
   openingConsumed: number
   previousBooks: ClosedBook[]
+  shiftId: string | null
 }
 
 export type Payment = { id: string; captainId: string; amount: number; at: number }
@@ -122,11 +123,40 @@ export type OfficeSettings = {
   branch: string
 }
 
+export const INDIVIDUAL_CUSTOMER = 'زبون عادي'
+export const CUSTOMER_CATEGORIES = [INDIVIDUAL_CUSTOMER, 'المطاعم', 'الشركات', 'محلات', 'شركات صرافة وشحن', 'صيدليات']
+export const MAX_CUSTOMER_CATEGORY = 30
+export const MAX_LOGO_LENGTH = 400_000
+
+export type Customer = {
+  id: string
+  name: string
+  phone: string
+  address: string
+  notes: string
+  category: string
+  logo: string | null
+  createdAt: number
+}
+
+export type CustomerDraft = {
+  name: string
+  phone: string
+  address: string
+  notes: string
+  category: string
+  logo: string | null
+}
+
+export type CustomerResult = { ok: true; state: OfficeState; message: string } | { ok: false; error: string }
+
 export type OfficeState = {
-  version: 6
+  version: 8
   nextNumber: number
   captains: Captain[]
   orders: Order[]
+  customers: Customer[]
+  customerCategories: string[]
   payments: Payment[]
   debts: Debt[]
   expenses: Expense[]
@@ -548,6 +578,45 @@ export function tryCancel(
   }
 }
 
+export function tryRestoreOrder(state: OfficeState, orderNumber: number, now: number): Result {
+  const order = findOrder(state, orderNumber)
+  if (!order) return { ok: false, error: 'الطلب غير موجود.' }
+  if (order.status !== 'cancelled') return { ok: false, error: 'الاستعادة متاحة للطلبات الملغية فقط.' }
+  const next = replaceOrder(state, {
+    ...order,
+    status: 'waiting',
+    captainId: null,
+    registeredAt: now,
+    assignedAt: null,
+    closedAt: null,
+    cancelReason: null,
+    consumeSheet: false,
+    bookNumber: null,
+    override: null,
+  })
+  return {
+    ok: true,
+    orderNumber: order.number,
+    message: `استُعيد الطلب #${order.number} إلى قائمة الانتظار بلا كابتن. جاهز للإسناد من جديد.`,
+    state: next,
+  }
+}
+
+export function trySetCaptainShift(state: OfficeState, captainId: string, shiftId: string | null): Result {
+  const captain = findCaptain(state, captainId)
+  if (!captain) return { ok: false, error: 'الكابتن غير موجود.' }
+  const next = shiftId || null
+  if ((captain.shiftId ?? null) === next) {
+    return { ok: false, error: next ? 'هذه المناوبة مسندة للكابتن أصلاً.' : 'الكابتن بلا مناوبة أصلاً.' }
+  }
+  return {
+    ok: true,
+    orderNumber: 0,
+    message: next ? `أُسندت المناوبة إلى ${captain.name}.` : `أُزيلت المناوبة عن ${captain.name}.`,
+    state: replaceCaptain(state, { ...captain, shiftId: next }),
+  }
+}
+
 export function tryOpenBook(state: OfficeState, captainId: string, now: number): Result {
   const captain = findCaptain(state, captainId)
   if (!captain) return { ok: false, error: 'الكابتن غير موجود.' }
@@ -703,6 +772,7 @@ export function tryAddCaptain(state: OfficeState, draft: CaptainDraft, now: numb
     bookNumber: nextBookNumber(state),
     openingConsumed: 0,
     previousBooks: [],
+    shiftId: null,
   }
   return {
     ok: true,
@@ -791,6 +861,160 @@ export function tryDeleteCaptain(state: OfficeState, captainId: string): Result 
     orderNumber: 0,
     message: `حُذف ${captain.name} من المكتب.`,
     state: { ...state, captains: state.captains.filter((item) => item.id !== captainId) },
+  }
+}
+
+export function customersFromOrders(orders: Order[]): Customer[] {
+  const map = new Map<string, { name: string; places: string[]; createdAt: number; stamp: number }>()
+  for (const order of orders) {
+    const stamp = order.closedAt ?? order.assignedAt ?? order.registeredAt
+    const current = map.get(order.phone)
+    if (!current) {
+      map.set(order.phone, {
+        name: order.customerName,
+        places: [order.pickup, order.dropoff],
+        createdAt: order.registeredAt,
+        stamp,
+      })
+      continue
+    }
+    for (const place of [order.pickup, order.dropoff]) {
+      if (!current.places.includes(place)) current.places.push(place)
+    }
+    if (order.registeredAt < current.createdAt) current.createdAt = order.registeredAt
+    if (stamp >= current.stamp) {
+      current.stamp = stamp
+      current.name = order.customerName
+    }
+  }
+  return [...map.entries()].map(([phone, item]) => ({
+    id: `customer-${phone}`,
+    name: item.name,
+    phone,
+    address: item.places.join(' · '),
+    notes: '',
+    category: INDIVIDUAL_CUSTOMER,
+    logo: null,
+    createdAt: item.createdAt,
+  }))
+}
+
+const ARABIC_MARKS = /[\u064B-\u065F\u0670\u0640]/g
+
+export function normalizeSearchText(value: string) {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(ARABIC_MARKS, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+export function textMatches(values: (string | null | undefined)[], query: string) {
+  const needle = normalizeSearchText(query)
+  if (!needle) return true
+  return values.some((value) => normalizeSearchText(value ?? '').includes(needle))
+}
+
+export function allowedCustomerCategories(state: OfficeState) {
+  const extra = Array.isArray(state.customerCategories) ? state.customerCategories.filter((item) => typeof item === 'string' && item.trim()) : []
+  return [...CUSTOMER_CATEGORIES, ...extra]
+}
+
+function customerFields(draft: CustomerDraft) {
+  const category = clean(draft.category ?? '') || INDIVIDUAL_CUSTOMER
+  return {
+    name: clean(draft.name),
+    phone: clean(draft.phone).replace(/\s/g, ''),
+    address: clean(draft.address),
+    notes: clean(draft.notes),
+    category,
+    logo: category === INDIVIDUAL_CUSTOMER ? null : draft.logo ?? null,
+  }
+}
+
+function customerPhoneValid(phone: string) {
+  if (!phone) return true
+  if (!/^[\d\s/\-+()]+$/.test(phone)) return false
+  return (phone.match(/\d/g) ?? []).length >= 6
+}
+
+function customerError(state: OfficeState, fields: CustomerDraft) {
+  if (fields.name.length < 2) return 'اكتب اسم الزبون.'
+  if (!customerPhoneValid(fields.phone)) {
+    return 'رقم الهاتف غير صحيح. اكتب الأرقام فقط، ويمكنك وضع أكثر من رقم مفصولاً بشرطة مائلة /.'
+  }
+  if (!allowedCustomerCategories(state).includes(fields.category)) return 'اختر تصنيفاً من القائمة.'
+  if (fields.logo !== null) {
+    if (typeof fields.logo !== 'string' || !fields.logo.startsWith('data:image/png;base64,')) {
+      return 'الشعار يجب أن يكون صورة PNG.'
+    }
+    if (fields.logo.length > MAX_LOGO_LENGTH) return 'حجم الشعار كبير جداً بعد الضغط. اختر صورة أصغر.'
+  }
+  return ''
+}
+
+export function tryAddCustomerCategory(state: OfficeState, rawName: string): CustomerResult {
+  const name = clean(rawName ?? '')
+  if (name.length < 2) return { ok: false, error: 'اكتب اسم التصنيف.' }
+  if (name.length > MAX_CUSTOMER_CATEGORY) return { ok: false, error: `اسم التصنيف طويل. الحد ${MAX_CUSTOMER_CATEGORY} حرفاً.` }
+  if (allowedCustomerCategories(state).some((item) => normalizeSearchText(item) === normalizeSearchText(name))) {
+    return { ok: false, error: 'هذا التصنيف موجود أصلاً.' }
+  }
+  const current = Array.isArray(state.customerCategories) ? state.customerCategories : []
+  return {
+    ok: true,
+    message: `أُضيف التصنيف ${name}.`,
+    state: { ...state, customerCategories: [...current, name] },
+  }
+}
+
+export function tryAddCustomer(state: OfficeState, draft: CustomerDraft, now: number): CustomerResult {
+  const fields = customerFields(draft)
+  const error = customerError(state, fields)
+  if (error) return { ok: false, error }
+  const customers = state.customers ?? []
+  if (fields.phone && customers.some((item) => item.phone === fields.phone)) {
+    return { ok: false, error: 'هذا الرقم مسجّل لزبون آخر.' }
+  }
+  const customer: Customer = { id: `customer-${now}`, ...fields, createdAt: now }
+  return {
+    ok: true,
+    message: `أُضيف الزبون ${fields.name}.`,
+    state: { ...state, customers: [customer, ...customers] },
+  }
+}
+
+export function tryUpdateCustomer(state: OfficeState, customerId: string, draft: CustomerDraft): CustomerResult {
+  const customers = state.customers ?? []
+  const current = customers.find((item) => item.id === customerId)
+  if (!current) return { ok: false, error: 'الزبون غير موجود.' }
+  const fields = customerFields(draft)
+  const error = customerError(state, fields)
+  if (error) return { ok: false, error }
+  if (fields.phone && customers.some((item) => item.id !== customerId && item.phone === fields.phone)) {
+    return { ok: false, error: 'هذا الرقم مسجّل لزبون آخر.' }
+  }
+  const next: Customer = { ...current, ...fields }
+  const phoneChanged = current.phone !== fields.phone
+  return {
+    ok: true,
+    message: `حُفظت بيانات الزبون ${fields.name}.`,
+    state: {
+      ...state,
+      customers: customers.map((item) => (item.id === customerId ? next : item)),
+      orders:
+        current.phone !== fields.phone || current.name !== fields.name
+          ? state.orders.map((order) =>
+              order.phone === current.phone ? { ...order, customerName: fields.name, phone: fields.phone } : order,
+            )
+          : state.orders,
+      debts: phoneChanged
+        ? state.debts.map((debt) => (debt.phone === current.phone ? { ...debt, phone: fields.phone } : debt))
+        : state.debts,
+    },
   }
 }
 

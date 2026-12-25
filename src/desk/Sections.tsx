@@ -1,19 +1,24 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { commissionPolicyLabel, damascusClock, damascusDayLabel, damascusWeek, damascusYmd, money, type DeskFocus } from '../data'
 import {
   STATUS_LABEL,
   captainBalance,
   captainCarried,
+  allowedCustomerCategories,
   consumedCount,
   debtRemaining,
   debtStatus,
+  INDIVIDUAL_CUSTOMER,
   isFull,
   currentCycleOrders,
   officeProfit,
   officeShare,
-  sheetEntries,
+  textMatches,
   type ActivityDraft,
   type ActivityKind,
+  type Customer,
+  type CustomerDraft,
+  type CustomerResult,
   type DebtDraft,
   type ExpenseDraft,
   type OfficeState,
@@ -26,6 +31,8 @@ import type { SectionId } from '../data'
 import { useCompany } from '../company/store'
 import { currentBookLimit, dailyClosePolicyLabel, inOperatingDay, inOperatingDayOn, operatingDayLabel, operatingDayYmd } from '../company/policy'
 import { DayInventorySection } from './Inventory'
+import { processLogo } from './logo'
+import { ResetFilters, usePageState, useWindowScrollMemory } from '../ui/state'
 
 const PLACES = [
   'طرطوس',
@@ -56,7 +63,6 @@ export function SectionView({
   if (section === 'collection') {
     return (
       <CollectionSection
-        onOpenOrders={onOpenOrders}
         closeAccounts={deskFocus?.compose === 'closeCaptain'}
         onCloseAccountsDone={() => onDeskFocus(null)}
       />
@@ -82,12 +88,37 @@ export function SectionView({
   return <SettingsSection />
 }
 
+type ShiftFilter = 'all' | 'morning' | 'evening' | 'custom'
+
 function CaptainsSection() {
   const ordersApi = useOrders()
   const { state } = ordersApi
+  const { company } = useCompany()
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   const [ordersCaptainId, setOrdersCaptainId] = useState<string | null>(null)
+  const { values: saved, set: save, reset: resetFilters } = usePageState(
+    'captains',
+    { query: '', filter: 'all', customId: '' },
+    {
+      url: { query: 'q', filter: 'shift', customId: 'custom' },
+      allowed: { filter: ['all', 'morning', 'evening', 'custom'] },
+    },
+  )
+  const query = saved.query
+  const filter = saved.filter as ShiftFilter
+  const customId = saved.customId
+  const setQuery = (value: string) => save({ query: value })
+  const setFilter = (value: ShiftFilter) => save({ filter: value })
+  const setCustomId = (value: string) => save({ customId: value })
   const ordersCaptain = state.captains.find((captain) => captain.id === ordersCaptainId) ?? null
+  const customShifts = company.shifts ?? []
+  const activeShiftId = filter === 'all' ? null : filter === 'custom' ? customId : filter
+  const visible = state.captains.filter(
+    (captain) =>
+      (!activeShiftId || captain.shiftId === activeShiftId) && textMatches([captain.name, captain.phone], query),
+  )
+  const filtersActive = query.trim() !== '' || filter !== 'all'
+  useWindowScrollMemory(ordersCaptainId ? `captains:orders:${ordersCaptainId}` : 'captains')
 
   if (ordersCaptain) {
     return <CaptainDayOrders captainId={ordersCaptain.id} captainName={ordersCaptain.name} onBack={() => setOrdersCaptainId(null)} />
@@ -96,72 +127,130 @@ function CaptainsSection() {
   return (
     <section className="desk" data-testid="section-captains" aria-label="الكباتن">
       <p className="banner mid">لكل كابتن دفتر مستقل حتى {currentBookLimit()} ورقة. فتح دفتر جديد يؤرشف العداد ولا يحصّل الحصة.</p>
+      <label className="search live-search">
+        <span>بحث عن كابتن</span>
+        <input
+          data-testid="captains-search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="اكتب اسم الكابتن"
+          autoComplete="off"
+        />
+      </label>
+      <div className="shift-filter">
+        <div className="segments" role="tablist" aria-label="فلترة الكباتن حسب الدوام">
+          {(
+            [
+              ['all', 'عرض كل الكباتن'],
+              ['morning', 'صباحي'],
+              ['evening', 'مسائي'],
+              ['custom', 'محدد'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={filter === id}
+              className={filter === id ? 'chip active' : 'chip'}
+              data-testid={`shift-filter-${id}`}
+              onClick={() => setFilter(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {filter === 'custom' ? (
+          <label className="shift-select">
+            <span>الفترة المحددة</span>
+            <select
+              data-testid="shift-custom-select"
+              value={customId}
+              onChange={(event) => setCustomId(event.target.value)}
+            >
+              <option value="">كل الفترات المحددة</option>
+              {customShifts.map((slot) => (
+                <option key={slot.id} value={slot.id}>{slot.label}</option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <ResetFilters show={filtersActive} onReset={resetFilters} testId="captains-reset-filters" />
+      </div>
+      {filter === 'custom' && customShifts.length === 0 ? (
+        <p className="empty">لا فترات محددة بعد. يضيفها المدير من صفحة الكباتن.</p>
+      ) : null}
       {notice ? <p className={`banner ${notice.tone}`} role="status">{notice.text}</p> : null}
-      <div className="ledger-grid">
-        {state.captains.map((captain) => {
-          const used = consumedCount(state, captain)
-          const entries = sheetEntries(state, captain)
-          const limit = currentBookLimit()
-          const ratio = Math.min(100, Math.round((used / limit) * 100))
-          return (
-            <article key={captain.id} className="book glass">
-              <div className="book-head">
-                <span>
-                  <strong>{captain.name}</strong>
-                  <small className="num">{captain.phone}</small>
-                </span>
-                <em className={captain.active ? 'tag ok' : 'tag stop'}>{captain.active ? 'نشط' : 'موقوف'}</em>
-              </div>
-              <p className="book-meta">
-                دفتر <b className="num">{captain.bookNumber}</b>
-                {isFull(state, captain) ? <span className="tag stop">دفتر ممتلئ</span> : null}
-              </p>
-              <div className="meter" role="meter" aria-valuenow={used} aria-valuemin={0} aria-valuemax={limit}>
-                <span style={{ width: `${ratio}%` }} />
-              </div>
-              <p className="book-count num">
-                {used}/{limit}
-                <small>متبقي {Math.max(0, limit - used)}</small>
-              </p>
-              <p className="fine" data-testid={`captain-debt-${captain.id}`}>
-                دين للمكتب: {money(captainBalance(state, captain.id))}
-              </p>
-              <div className="book-body">
-                <ul>
-                  {entries.length === 0 ? <li>لا أوراق مربوطة بطلبات في هذا الدفتر.</li> : null}
-                  {entries.map((entry) => (
-                    <li key={entry.number}>
-                      <b className="num">#{entry.number}</b>
-                      <span>{entry.pickup} ← {entry.dropoff}</span>
-                      <small className="num">{money(entry.fee)}</small>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              {captain.previousBooks.length > 0 ? (
-                <p className="fine">
-                  دفاتر سابقة: {captain.previousBooks.map((book) => `${book.number} (${book.consumed})`).join(' · ')}
-                </p>
-              ) : null}
-              <button
-                type="button"
-                className="btn ghost"
-                data-testid={`captain-orders-${captain.id}`}
-                onClick={() => setOrdersCaptainId(captain.id)}
-              >
-                طلباته
-              </button>
-              <BookOpen
-                captainId={captain.id}
-                empty={used === 0}
-                onOpen={() => {
-                  const result = ordersApi.openBook(captain.id)
-                    setNotice({ tone: result.ok ? 'ok' : 'bad', text: result.ok ? result.message : result.error })
-                }}
-              />
-            </article>
-          )
-        })}
+      <div className="captains-wrap glass">
+        {visible.length === 0 ? (
+          <p className="empty captains-empty">لا كباتن يطابقون البحث أو الفلترة.</p>
+        ) : (
+          <table className="captains-table" data-testid="captains-table">
+            <thead>
+              <tr>
+                <th scope="col">الكابتن</th>
+                <th scope="col">الحالة</th>
+                <th scope="col">الدفتر</th>
+                <th scope="col">الصرف</th>
+                <th scope="col">الدين للمكتب</th>
+                <th scope="col">الإجراءات</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((captain) => {
+                const used = consumedCount(state, captain)
+                const limit = currentBookLimit()
+                const ratio = Math.min(100, Math.round((used / limit) * 100))
+                return (
+                  <tr key={captain.id} data-testid={`captain-row-${captain.id}`}>
+                    <td data-label="الكابتن">
+                      <strong>{captain.name}</strong>
+                      <small className="num">{captain.phone}</small>
+                    </td>
+                    <td data-label="الحالة">
+                      <em className={captain.active ? 'tag ok' : 'tag stop'}>{captain.active ? 'نشط' : 'موقوف'}</em>
+                    </td>
+                    <td data-label="الدفتر">
+                      <b className="num">{captain.bookNumber}</b>
+                      {isFull(state, captain) ? <span className="tag stop">ممتلئ</span> : null}
+                    </td>
+                    <td data-label="الصرف">
+                      <div className="captain-usage">
+                        <div className="meter" role="meter" aria-valuenow={used} aria-valuemin={0} aria-valuemax={limit} aria-label={`صرف دفتر ${captain.name}`}>
+                          <span style={{ width: `${ratio}%` }} />
+                        </div>
+                        <span className="num">{used}/{limit}</span>
+                      </div>
+                    </td>
+                    <td data-label="الدين للمكتب" className="num captain-debt" data-testid={`captain-debt-${captain.id}`}>
+                      {money(captainBalance(state, captain.id))}
+                    </td>
+                    <td data-label="الإجراءات">
+                      <div className="captain-actions">
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          data-testid={`captain-orders-${captain.id}`}
+                          onClick={() => setOrdersCaptainId(captain.id)}
+                        >
+                          طلباته
+                        </button>
+                        <BookOpen
+                          captainId={captain.id}
+                          empty={used === 0}
+                          onOpen={() => {
+                            const result = ordersApi.openBook(captain.id)
+                            setNotice({ tone: result.ok ? 'ok' : 'bad', text: result.ok ? result.message : result.error })
+                          }}
+                        />
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        )}
       </div>
     </section>
   )
@@ -240,37 +329,437 @@ export function CaptainDayOrders({
 }
 
 export function CustomersSection({ onOpenOrders }: { onOpenOrders: (focus: NonNullable<OrdersFocus>) => void }) {
-  const { state } = useOrders()
-  const customers = customersOf(state)
+  const { state, addCustomer, updateCustomer, addCustomerCategory } = useOrders()
+  const customers = state.customers ?? []
+  const categories = allowedCustomerCategories(state)
+  const { values: saved, set: save, reset: resetFilters } = usePageState(
+    'customers',
+    { query: '', category: 'all' },
+    { url: { query: 'q', category: 'cat' } },
+  )
+  const query = saved.query
+  const activeCategory = saved.category
+  const setQuery = (value: string) => save({ query: value })
+  const setActiveCategory = (value: string) => save({ category: value })
+  const [editing, setEditing] = useState<Customer | 'new' | null>(null)
+  const [addingCategory, setAddingCategory] = useState(false)
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
+
+  const activeTab = activeCategory === 'all' || categories.includes(activeCategory) ? activeCategory : 'all'
+  const filtersActive = query.trim() !== '' || activeTab !== 'all'
+  useWindowScrollMemory('customers')
+  const visible = customers.filter(
+    (customer) =>
+      (activeTab === 'all' || customer.category === activeTab) &&
+      textMatches([customer.name, customer.phone, customer.address], query),
+  )
+
   return (
     <section className="desk" data-testid="section-customers" aria-label="العملاء">
-      <p className="banner">ملف العميل من طلباته: الاسم، الهاتف، والعناوين في طرطوس.</p>
-      <div className="ledger-grid">
-        {customers.map((customer) => {
-          const debt = state.debts.find((item) => item.phone === customer.phone && item.direction === 'للمكتب')
-          return (
-            <article key={customer.phone} className="book glass">
-              <strong>{customer.name}</strong>
-              <p className="num">{customer.phone}</p>
-              <p>{customer.places.join(' · ')}</p>
-              <p className="fine">{customer.count} طلبات · آخرها {STATUS_LABEL[customer.last]}</p>
-              <p className="fine">{debt ? `دين للمكتب ${money(debtRemaining(debt))}` : 'لا دين مسجّل'}</p>
-              <button
-                type="button"
-                className="btn ghost"
-                data-testid={`customer-orders-${customer.phone}`}
-                onClick={() => {
-                  const latest = latestFor(state, (order) => order.phone === customer.phone)
-                  onOpenOrders(latest ? { orderNumber: latest.number, query: customer.phone } : { query: customer.phone, tab: 'waiting' })
-                }}
-              >
-                طلباته
-              </button>
-            </article>
-          )
-        })}
+      <div className="customer-toolbar">
+        <p className="banner">ملف الزبائن والعملاء: الاسم، الهاتف، العنوان، التصنيف والشعار. أي تعديل يظهر فوراً في حساب المشرف وحساب المدير.</p>
+        <div className="customer-tools">
+          <label className="search customer-search">
+            <span>بحث عن عميل</span>
+            <input
+              data-testid="customer-search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="اكتب اسم العميل"
+              autoComplete="off"
+            />
+          </label>
+          <div className="customer-buttons">
+            <button type="button" className="btn ghost" data-testid="customer-new-category" onClick={() => setAddingCategory(true)}>
+              تصنيف جديد
+            </button>
+            <button type="button" className="btn primary" data-testid="customer-new" onClick={() => setEditing('new')}>
+              زبون جديد
+            </button>
+            <ResetFilters show={filtersActive} onReset={resetFilters} testId="customers-reset-filters" />
+          </div>
+        </div>
       </div>
+      <div className="segments customer-tabs" role="tablist" aria-label="تصنيفات العملاء">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'all'}
+          className={activeTab === 'all' ? 'chip active' : 'chip'}
+          data-testid="customer-tab-all"
+          onClick={() => setActiveCategory('all')}
+        >
+          الكل
+        </button>
+        {categories.map((category) => (
+          <button
+            key={category}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === category}
+            className={activeTab === category ? 'chip active' : 'chip'}
+            data-testid={`customer-tab-${category}`}
+            onClick={() => setActiveCategory(category)}
+          >
+            {category}
+          </button>
+        ))}
+      </div>
+      {notice ? <p className={`banner ${notice.tone}`} role="status">{notice.text}</p> : null}
+      {customers.length === 0 ? (
+        <p className="empty">لا زبائن مسجّلين بعد.</p>
+      ) : visible.length === 0 ? (
+        <p className="empty">لا عملاء يطابقون البحث أو التصنيف الحالي.</p>
+      ) : (
+        <div className="customers-grid">
+          {visible.map((customer) => {
+            const debt = state.debts.find((item) => item.phone === customer.phone && item.direction === 'للمكتب')
+            const orders = state.orders.filter((order) => order.phone === customer.phone)
+            const latest = latestFor(state, (order) => order.phone === customer.phone)
+            const cardKey = customer.phone || customer.id
+            return (
+              <article key={customer.id} className="book glass customer-card" data-testid={`customer-card-${cardKey}`}>
+                <div className="customer-head">
+                  {customer.logo ? (
+                    <img className="customer-logo" src={customer.logo} alt={`شعار ${customer.name}`} loading="lazy" />
+                  ) : null}
+                  <div className="customer-title">
+                    <strong>{customer.name}</strong>
+                    <span className="tag shift">{customer.category}</span>
+                  </div>
+                </div>
+                <p className="num">{customer.phone}</p>
+                <p className="customer-address">{customer.address}</p>
+                {customer.notes ? <p className="fine customer-notes">ملاحظات: {customer.notes}</p> : null}
+                <p className="fine">
+                  {orders.length && latest ? `${orders.length} طلبات · آخرها ${STATUS_LABEL[latest.status]}` : 'لا طلبات مسجّلة'}
+                </p>
+                <p className="fine">{debt ? `دين للمكتب ${money(debtRemaining(debt))}` : 'لا دين مسجّل'}</p>
+                <div className="customer-actions">
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    data-testid={`customer-orders-${cardKey}`}
+                    onClick={() => {
+                      const query = customer.phone || customer.name
+                      onOpenOrders(latest ? { orderNumber: latest.number, query } : { query, tab: 'waiting' })
+                    }}
+                  >
+                    طلباته
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    data-testid={`customer-edit-${cardKey}`}
+                    onClick={() => setEditing(customer)}
+                  >
+                    تعديل
+                  </button>
+                </div>
+              </article>
+            )
+          })}
+        </div>
+      )}
+      {editing ? (
+        <CustomerDialog
+          key={editing === 'new' ? 'new' : `${editing.id}-${editing.category}-${editing.logo ? 'logo' : 'none'}`}
+          customer={editing === 'new' ? null : editing}
+          categories={categories}
+          initialCategory={editing === 'new' && activeTab !== 'all' ? activeTab : undefined}
+          onClose={() => setEditing(null)}
+          onSaved={(text) => {
+            setNotice({ tone: 'ok', text })
+            setEditing(null)
+          }}
+          onAdd={addCustomer}
+          onUpdate={updateCustomer}
+        />
+      ) : null}
+      {addingCategory ? (
+        <CategoryDialog
+          onClose={() => setAddingCategory(false)}
+          onAdd={addCustomerCategory}
+          onSaved={(name, message) => {
+            setActiveCategory(name)
+            setNotice({ tone: 'ok', text: message })
+            setAddingCategory(false)
+          }}
+        />
+      ) : null}
     </section>
+  )
+}
+
+function CategoryDialog({
+  onClose,
+  onAdd,
+  onSaved,
+}: {
+  onClose: () => void
+  onAdd: (name: string) => CustomerResult
+  onSaved: (name: string, message: string) => void
+}) {
+  const [value, setValue] = useState('')
+  const [error, setError] = useState('')
+  const first = useRef<HTMLInputElement>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+
+  useEffect(() => {
+    first.current?.focus()
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') closeRef.current()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
+  return (
+    <div
+      className="scrim"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <section
+        className="modal glass customer-modal category-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="category-title"
+        data-testid="category-dialog"
+      >
+        <h2 id="category-title">تصنيف جديد</h2>
+        <p className="fine">أضف نوع تصنيف جديد. يظهر فوراً في التبويبات وفي نموذج الزبون، ويُعمّم على كل الحسابات.</p>
+        <form
+          className="composer"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const result = onAdd(value)
+            if (!result.ok) {
+              setError(result.error)
+              return
+            }
+            onSaved(value.trim(), result.message)
+          }}
+        >
+          <label>
+            اسم التصنيف
+            <input
+              ref={first}
+              data-testid="category-name"
+              value={value}
+              maxLength={30}
+              onChange={(event) => {
+                setValue(event.target.value)
+                if (error) setError('')
+              }}
+            />
+          </label>
+          {error ? <p className="banner bad" role="alert">{error}</p> : null}
+          <div className="row-actions">
+            <button type="button" className="btn ghost" data-testid="category-cancel" onClick={onClose}>
+              تراجع
+            </button>
+            <button type="submit" className="btn primary" data-testid="category-save">
+              حفظ التصنيف
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  )
+}
+
+function CustomerDialog({
+  customer,
+  categories,
+  initialCategory,
+  onClose,
+  onSaved,
+  onAdd,
+  onUpdate,
+}: {
+  customer: Customer | null
+  categories: string[]
+  initialCategory?: string
+  onClose: () => void
+  onSaved: (text: string) => void
+  onAdd: (draft: CustomerDraft) => CustomerResult
+  onUpdate: (id: string, draft: CustomerDraft) => CustomerResult
+}) {
+  const [name, setName] = useState(customer?.name ?? '')
+  const [phone, setPhone] = useState(customer?.phone ?? '')
+  const [address, setAddress] = useState(customer?.address ?? '')
+  const [notes, setNotes] = useState(customer?.notes ?? '')
+  const [category, setCategory] = useState(customer?.category ?? initialCategory ?? INDIVIDUAL_CUSTOMER)
+  const [logo, setLogo] = useState<string | null>(customer?.logo ?? null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [logoError, setLogoError] = useState('')
+  const first = useRef<HTMLInputElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  const isIndividual = category === INDIVIDUAL_CUSTOMER
+
+  useEffect(() => {
+    first.current?.focus()
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') closeRef.current()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
+  async function pickLogo(file: File | undefined) {
+    if (!file) return
+    setLogoError('')
+    setBusy(true)
+    try {
+      const data = await processLogo(file)
+      setLogo(data)
+    } catch (cause) {
+      setLogoError(cause instanceof Error && cause.message ? cause.message : 'تعذّر معالجة الصورة. جرّب صورة أخرى.')
+    } finally {
+      setBusy(false)
+      if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  function save() {
+    if (busy) {
+      setError('انتظر انتهاء معالجة الصورة.')
+      return
+    }
+    const draft: CustomerDraft = { name, phone, address, notes, category, logo: isIndividual ? null : logo }
+    const result = customer ? onUpdate(customer.id, draft) : onAdd(draft)
+    if (!result.ok) {
+      setError(result.error)
+      return
+    }
+    onSaved(result.message)
+  }
+
+  return (
+    <div
+      className="scrim"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <section
+        className="modal glass customer-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="customer-title"
+        data-testid="customer-dialog"
+      >
+        <h2 id="customer-title">{customer ? 'تعديل الزبون' : 'زبون جديد'}</h2>
+        <p className="fine">
+          {customer ? 'عدّل أي بند ثم اضغط حفظ. تظهر التغييرات فوراً في حساب المشرف وحساب المدير.' : 'املأ بيانات الزبون ثم اضغط حفظ.'}
+        </p>
+        <form
+          className="composer"
+          onSubmit={(event) => {
+            event.preventDefault()
+            save()
+          }}
+        >
+          <label>
+            التصنيف
+            <select
+              data-testid="customer-category"
+              value={category}
+              onChange={(event) => {
+                const next = event.target.value
+                setCategory(next)
+                setLogoError('')
+                if (next === INDIVIDUAL_CUSTOMER) setLogo(null)
+              }}
+            >
+              {categories.map((item) => (
+                <option key={item} value={item}>{item}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            الاسم
+            <input
+              ref={first}
+              data-testid="customer-name"
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value)
+                if (error) setError('')
+              }}
+            />
+          </label>
+          <label>
+            رقم الهاتف
+            <input
+              data-testid="customer-phone"
+              inputMode="tel"
+              value={phone}
+              onChange={(event) => setPhone(event.target.value)}
+            />
+          </label>
+          <label>
+            العنوان
+            <input data-testid="customer-address" value={address} onChange={(event) => setAddress(event.target.value)} />
+          </label>
+          <label>
+            ملاحظات
+            <textarea data-testid="customer-notes" value={notes} onChange={(event) => setNotes(event.target.value)} />
+          </label>
+          {!isIndividual ? (
+            <div className="logo-field">
+              <span>الشعار (اختياري)</span>
+              <div className="logo-row">
+                {logo ? (
+                  <img className="logo-preview" data-testid="customer-logo-preview" src={logo} alt="معاينة الشعار" />
+                ) : null}
+                <input
+                  ref={fileRef}
+                  className="logo-input"
+                  data-testid="customer-logo-input"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif"
+                  onChange={(event) => {
+                    void pickLogo(event.target.files?.[0])
+                  }}
+                />
+                <span className="fine">PNG أو JPG أو WEBP. الحد 10 ميغابايت. يُقصّ ويُضغط تلقائياً إلى 256×256.</span>
+                {logo ? (
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    data-testid="customer-logo-remove"
+                    onClick={() => {
+                      setLogo(null)
+                      setLogoError('')
+                    }}
+                  >
+                    إزالة الشعار
+                  </button>
+                ) : null}
+              </div>
+              {busy ? <p className="fine" role="status">جاري معالجة الصورة…</p> : null}
+              {logoError ? <p className="banner bad" role="alert" data-testid="customer-logo-error">{logoError}</p> : null}
+            </div>
+          ) : null}
+          {error ? <p className="banner bad" role="alert">{error}</p> : null}
+          <div className="row-actions">
+            <button type="button" className="btn ghost" data-testid="customer-cancel" onClick={onClose}>
+              تراجع
+            </button>
+            <button type="submit" className="btn primary" data-testid="customer-save" disabled={busy}>
+              حفظ
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
   )
 }
 
@@ -301,18 +790,18 @@ function periodLabel(period: CollectPeriod, anchor: string) {
 }
 
 export function CollectionSection({
-  onOpenOrders,
   closeAccounts,
   onCloseAccountsDone,
   readOnly = false,
 }: {
-  onOpenOrders: (focus: NonNullable<OrdersFocus>) => void
   closeAccounts: boolean
   onCloseAccountsDone: () => void
   readOnly?: boolean
 }) {
   const { state } = useOrders()
-  const [query, setQuery] = useState('')
+  const { values: saved, set: save, reset: resetFilters } = usePageState('collection', { query: '' }, { url: { query: 'q' } })
+  const query = saved.query
+  const setQuery = (value: string) => save({ query: value })
   const [captainId, setCaptainId] = useState<string | null>(null)
   const [payingId, setPayingId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -322,12 +811,12 @@ export function CollectionSection({
     setShowClose(closeAccounts)
   }, [closeAccounts])
   const completed = currentCycleOrders(state).filter((order) => order.status === 'completed' && order.closedAt != null)
-  const fees = completed.reduce((sum, order) => sum + order.fee, 0)
   const share = completed.reduce((sum, order) => sum + officeShare(order.fee), 0)
   const captain = state.captains.find((item) => item.id === captainId) ?? null
   const visible = state.captains.filter((item) => item.name.includes(query.trim()))
 
   const paying = state.captains.find((item) => item.id === payingId) ?? null
+  useWindowScrollMemory(captainId ? `collection:captain:${captainId}` : 'collection')
 
   if (captain) {
     return (
@@ -411,23 +900,13 @@ export function CollectionSection({
         </article>
       ) : null}
       <div className="stats">
-        <button type="button" className="stat glass" data-testid="collect-fees" onClick={() => onOpenOrders({ tab: 'completed' })}>
-          <p>أجور منتهية اليوم</p>
-          <strong className="num">{money(fees).replace(' ل.س', '')}</strong>
-          <small>ل.س من أجرة التوصيل فقط</small>
-        </button>
         <article className="stat glass">
-          <p>حصة المكتب اليوم</p>
-          <strong className="num">{money(share).replace(' ل.س', '')}</strong>
-          <small>{commissionPolicyLabel()}</small>
+          <p>الدرج</p>
+          <strong className="num" data-testid="collection-drawer">{money(share).replace(' ل.س', '')}</strong>
+          <small>المجموعة النسب اليومية</small>
         </article>
         <article className="stat glass">
-          <p>أرباح المكتب</p>
-          <strong className="num" data-testid="office-profit">{money(officeProfit(state)).replace(' ل.س', '')}</strong>
-          <small>ما سُجّل من دفعات الكباتن</small>
-        </article>
-        <article className="stat glass">
-          <p>باقي على الكباتن</p>
+          <p>الباقي على الكباتن</p>
           <strong className="num" data-testid="office-remaining">{money(remaining).replace(' ل.س', '')}</strong>
           <small>هذا الباقي ظاهر تحت، حتى بعد إغلاق اليوم</small>
         </article>
@@ -447,6 +926,7 @@ export function CollectionSection({
             autoComplete="off"
           />
         </label>
+        <ResetFilters show={query.trim() !== ''} onReset={resetFilters} testId="collection-reset-filters" />
         {visible.length === 0 ? <p className="empty">لا كابتن بهذا الاسم.</p> : null}
         <ul>
           {visible.map((item) => {
@@ -541,10 +1021,23 @@ function CaptainCollection({
   onPay: () => void
 }) {
   const { state } = useOrders()
-  const [period, setPeriod] = useState<CollectPeriod>('day')
-  const [anchor, setAnchor] = useState(() => operatingDayYmd(Date.now()))
+  const today = operatingDayYmd(Date.now())
+  const { values: saved, set: save, reset: resetFilters } = usePageState(
+    'collection-captain',
+    { period: 'day', anchor: today },
+    {
+      url: { period: 'period', anchor: 'anchor' },
+      allowed: { period: ['day', 'week', 'month'] },
+      pattern: { anchor: /^\d{4}-\d{2}-\d{2}$/ },
+    },
+  )
+  const period = saved.period as CollectPeriod
+  const anchor = saved.anchor
+  const setPeriod = (value: CollectPeriod) => save({ period: value })
+  const setAnchor = (value: string) => save({ anchor: value })
   const [open, setOpen] = useState(false)
   const rows = completedInPeriod(state.orders, captainId, period, anchor)
+  useWindowScrollMemory(`collection-captain:${captainId}`)
   const work = rows.reduce((sum, order) => sum + order.fee, 0)
   const share = rows.reduce((sum, order) => sum + officeShare(order.fee), 0)
 
@@ -623,6 +1116,11 @@ function CaptainCollection({
             />
           </label>
         )}
+        <ResetFilters
+          show={period !== 'day' || anchor !== today}
+          onReset={resetFilters}
+          testId="collection-captain-reset-filters"
+        />
       </div>
       <div className="stats collect-stats">
         <article className="stat glass">
@@ -693,6 +1191,7 @@ export function DebtsSection({
 }) {
   const ordersApi = useOrders()
   const { state } = ordersApi
+  useWindowScrollMemory('debts')
   const [open, setOpen] = useState(compose)
   const [settlingId, setSettlingId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -923,6 +1422,7 @@ export function ExpensesSection({
 }) {
   const ordersApi = useOrders()
   const { state } = ordersApi
+  useWindowScrollMemory('expenses')
   const [open, setOpen] = useState(compose)
   const [notice, setNotice] = useState<string | null>(null)
   const collected = officeProfit(state)
@@ -1056,6 +1556,7 @@ function ExpenseForm({
 export function ActivitySection({ readOnly = false }: { readOnly?: boolean }) {
   const ordersApi = useOrders()
   const { state } = ordersApi
+  useWindowScrollMemory('activity')
   const [open, setOpen] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -1157,6 +1658,7 @@ function ActivityForm({
 
 function ReportsSection({ onOpenOrders }: { onOpenOrders: (focus: NonNullable<OrdersFocus>) => void }) {
   const { state } = useOrders()
+  useWindowScrollMemory('reports')
   const counts = (['waiting', 'assigned', 'completed', 'cancelled'] as OrderStatus[]).map((status) => ({
     status,
     count: currentCycleOrders(state).filter((order) => order.status === status).length,
@@ -1208,6 +1710,7 @@ function ReportsSection({ onOpenOrders }: { onOpenOrders: (focus: NonNullable<Or
 
 function SettingsSection() {
   const { company } = useCompany()
+  useWindowScrollMemory('settings')
   const rows = [
     ['الشركة', company.name],
     ['المكتب', company.office],
@@ -1301,7 +1804,7 @@ function PayDialog({
   )
 }
 
-function BookOpen({ captainId, empty, onOpen }: { captainId: string; empty: boolean; onOpen: () => void }) {
+export function BookOpen({ captainId, empty, onOpen }: { captainId: string; empty: boolean; onOpen: () => void }) {
   const [confirm, setConfirm] = useState(false)
   if (empty) return null
   if (!confirm) {
@@ -1330,32 +1833,3 @@ function latestFor(state: OfficeState, match: (order: OfficeState['orders'][numb
     .sort((a, b) => (b.closedAt ?? b.assignedAt ?? b.registeredAt) - (a.closedAt ?? a.assignedAt ?? a.registeredAt))[0]
 }
 
-function customersOf(state: OfficeState) {
-  const map = new Map<string, { name: string; phone: string; places: string[]; count: number; last: OrderStatus; closedAt: number }>()
-  for (const order of state.orders) {
-    const current = map.get(order.phone)
-    const places = [order.pickup, order.dropoff]
-    if (!current) {
-      map.set(order.phone, {
-        name: order.customerName,
-        phone: order.phone,
-        places,
-        count: 1,
-        last: order.status,
-        closedAt: order.closedAt ?? order.registeredAt,
-      })
-      continue
-    }
-    current.count += 1
-    for (const place of places) {
-      if (!current.places.includes(place)) current.places.push(place)
-    }
-    const stamp = order.closedAt ?? order.registeredAt
-    if (stamp >= current.closedAt) {
-      current.closedAt = stamp
-      current.last = order.status
-      current.name = order.customerName
-    }
-  }
-  return [...map.values()].sort((a, b) => b.count - a.count)
-}
