@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { applyPolicy, type CurrencyCode, type DailyClosePolicy } from './policy'
+import { applyPolicy } from './policy'
 import {
   COMPANY_KEY,
   DEFAULT_SETTINGS,
@@ -11,6 +11,7 @@ import {
   tryUpdateCompany,
   type CompanyAccount,
   type CompanyResult,
+  type CompanySettingsDraft,
   type SessionRole,
 } from './model'
 
@@ -19,17 +20,7 @@ type CompanyApi = {
   role: SessionRole | null
   enter: (role: SessionRole) => void
   leave: () => void
-  updateCompany: (draft: {
-    name: string
-    office: string
-    currency: CurrencyCode
-    commissionPercent: string
-    dollarRate: string
-    bookLimit: string
-    dayStart: string
-    dayEnd: string
-    dailyClosePolicy: DailyClosePolicy
-  }) => CompanyResult
+  updateCompany: (draft: CompanySettingsDraft) => CompanyResult
   addSupervisor: (draft: { name: string; phone: string }) => CompanyResult
   setSupervisorActive: (id: string, active: boolean) => CompanyResult
   deleteSupervisor: (id: string) => CompanyResult
@@ -48,6 +39,8 @@ function normalizeCompany(parsed: Partial<CompanyAccount> & { version?: number }
     settings: {
       currency: settings.currency === 'USD' ? 'USD' : 'SYP',
       commissionPercent: Number(settings.commissionPercent) > 0 ? Number(settings.commissionPercent) : DEFAULT_SETTINGS.commissionPercent,
+      commissionMode: settings.commissionMode === 'fixed' ? 'fixed' : 'percent',
+      commissionFixed: Number(settings.commissionFixed) > 0 ? Math.round(Number(settings.commissionFixed)) : DEFAULT_SETTINGS.commissionFixed,
       dollarRate: Number(settings.dollarRate) > 0 ? Number(settings.dollarRate) : DEFAULT_SETTINGS.dollarRate,
       bookLimit: Number(settings.bookLimit) > 0 ? Math.round(Number(settings.bookLimit)) : DEFAULT_SETTINGS.bookLimit,
       dayStart: /^\d{2}:\d{2}$/.test(settings.dayStart ?? '') ? settings.dayStart! : DEFAULT_SETTINGS.dayStart,

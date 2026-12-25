@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { damascusWeek, damascusYmd, money } from '../data'
+import { commissionPolicyLabel, damascusWeek, damascusYmd, money } from '../data'
 import {
   captainBalance,
   consumedCount,
@@ -19,6 +19,7 @@ import {
   inOperatingDay,
   operatingDayLabel,
   operatingDayYmd,
+  type CommissionMode,
   type CurrencyCode,
   type DailyClosePolicy,
 } from './policy'
@@ -465,7 +466,9 @@ function SettingsSection() {
   const [name, setName] = useState(company.name)
   const [office, setOffice] = useState(company.office)
   const [currency, setCurrency] = useState<CurrencyCode>(company.settings.currency)
+  const [commissionMode, setCommissionMode] = useState<CommissionMode>(company.settings.commissionMode)
   const [commissionPercent, setCommissionPercent] = useState(String(company.settings.commissionPercent))
+  const [commissionFixed, setCommissionFixed] = useState(String(company.settings.commissionFixed))
   const [dollarRate, setDollarRate] = useState(String(company.settings.dollarRate))
   const [bookLimit, setBookLimit] = useState(String(company.settings.bookLimit))
   const [dayStart, setDayStart] = useState(company.settings.dayStart)
@@ -475,7 +478,7 @@ function SettingsSection() {
 
   return (
     <section className="desk" data-testid="manager-settings" aria-label="إعدادات الشركة">
-      <p className="banner">المدير يتحكم بإعدادات الشركة: الاسم، العملة، العمولة، سعر الصرف، حد الدفتر، اليوم التشغيلي، وسياسة الإغلاق اليومي.</p>
+      <p className="banner">المدير يتحكم بإعدادات الشركة: الاسم، العملة، طريقة العمولة، سعر الصرف، حد الدفتر، اليوم التشغيلي، وسياسة الإغلاق اليومي.</p>
       {notice ? <p className={`banner ${notice.tone}`} role="status">{notice.text}</p> : null}
       <form
         className="composer glass panel"
@@ -486,7 +489,9 @@ function SettingsSection() {
             name,
             office,
             currency,
+            commissionMode,
             commissionPercent,
+            commissionFixed,
             dollarRate,
             bookLimit,
             dayStart,
@@ -498,7 +503,7 @@ function SettingsSection() {
       >
         <header>
           <h2>إعدادات الشركة</h2>
-          <p>هذه السياسة تظهر للمشرف وتُستخدم في حساب حصة المكتب وحد الدفتر واليوم التشغيلي.</p>
+          <p>هذه السياسة تظهر للمشرف وتُستخدم فوراً في حساب حصة المكتب على الطلبات السابقة واللاحقة، وحد الدفتر، واليوم التشغيلي.</p>
         </header>
         <label>
           اسم الشركة
@@ -520,13 +525,36 @@ function SettingsSection() {
           </select>
         </label>
         <label>
-          نسبة العمولة على الكباتن %
-          <input
-            data-testid="company-commission"
-            value={commissionPercent}
-            onChange={(event) => setCommissionPercent(event.target.value)}
-          />
+          طريقة حصة المكتب
+          <select
+            data-testid="company-commission-mode"
+            value={commissionMode}
+            onChange={(event) => setCommissionMode(event.target.value as CommissionMode)}
+          >
+            <option value="percent">نسبة من أجرة التوصيل</option>
+            <option value="fixed">مبلغ ثابت عن كل طلب ينفّذه الكابتن</option>
+          </select>
         </label>
+        {commissionMode === 'percent' ? (
+          <label>
+            نسبة العمولة على الكباتن %
+            <input
+              data-testid="company-commission"
+              value={commissionPercent}
+              onChange={(event) => setCommissionPercent(event.target.value)}
+            />
+          </label>
+        ) : (
+          <label>
+            المبلغ الثابت عن كل طلب منتهٍ (ل.س)
+            <input
+              data-testid="company-commission-fixed"
+              inputMode="numeric"
+              value={commissionFixed}
+              onChange={(event) => setCommissionFixed(event.target.value)}
+            />
+          </label>
+        )}
         <label>
           سعر صرف الدولار بالليرة
           <input data-testid="company-rate" value={dollarRate} onChange={(event) => setDollarRate(event.target.value)} />
@@ -570,6 +598,7 @@ function SettingsSection() {
         </label>
         <p className="fine">
           المبالغ تُحفظ بالليرة. إذا اخترت الدولار تُعرض بعد القسمة على سعر الصرف. العملة الحالية: {currencyLabel(company.settings.currency)}.
+          حصة المكتب الحالية: {commissionPolicyLabel()}. تغيير الطريقة أو القيمة يعيد حساب الحصص والتحصيل والربح لكل الطلبات المنتهية الظاهرة، السابقة واللاحقة.
           حد الدفتر يمكن أن يتجاوز 150 ورقة. إذا تساوت ساعة البداية والنهاية يُحسب اليوم 24 ساعة من تلك الساعة. إذا كانت النهاية قبل البداية يمتد اليوم إلى صباح اليوم التالي. التوقيت دمشق.
           الإغلاق اليومي ينفّذه المشرف من جرد اليوم. الطلبات والدفعات والدفاتر تبقى محفوظة، وحساب الدورة الجديدة يبدأ من صفر.
         </p>
@@ -579,6 +608,10 @@ function SettingsSection() {
       </form>
       <article className="panel glass">
         <ul>
+          <li>
+            <b>حصة المكتب</b>
+            <span>{commissionPolicyLabel()}</span>
+          </li>
           <li>
             <b>حد الدفتر</b>
             <span>{company.settings.bookLimit} ورقة لكل كابتن</span>

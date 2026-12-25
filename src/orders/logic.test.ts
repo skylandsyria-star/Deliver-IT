@@ -18,6 +18,7 @@ import {
   tryPay,
   tryCloseDay,
   trySettleDebt,
+  tryUpdateFee,
   tryUpdateSettings,
   captainBalance,
   captainCarried,
@@ -38,6 +39,11 @@ assert.deepEqual(
 )
 assert.ok(elapsedSeconds(waiting[0], now) > 15 * 60)
 assert.ok(elapsedSeconds(waiting[6], now) <= 5 * 60)
+assert.equal(officeShare(15000), 1050)
+applyPolicy({ ...currentPolicy(), commissionMode: 'fixed', commissionFixed: 2000 })
+assert.equal(officeShare(15000), 2000)
+assert.equal(officeShare(25000), 2000)
+applyPolicy({ ...currentPolicy(), commissionMode: 'percent', commissionPercent: 7 })
 assert.equal(officeShare(15000), 1050)
 
 const shaalan = findCaptain(state, 'shaalan')
@@ -106,6 +112,13 @@ assert.equal(created.orderNumber, 1046)
 state = created.state
 assert.equal(state.nextNumber, 1047)
 assert.equal(state.orders.filter((order) => order.number === 1046).length, 1)
+const feeEdit = tryUpdateFee(state, 1046, '17500')
+assert.equal(feeEdit.ok, true)
+if (!feeEdit.ok) throw new Error('fee')
+state = feeEdit.state
+assert.equal(state.orders.find((order) => order.number === 1046)?.fee, 17500)
+const lateFee = tryUpdateFee(state, 1045, '18000')
+assert.equal(lateFee.ok, false)
 
 const reused = tryCreate(
   state,

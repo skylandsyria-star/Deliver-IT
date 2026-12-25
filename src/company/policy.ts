@@ -1,9 +1,12 @@
 export type CurrencyCode = 'SYP' | 'USD'
 export type DailyClosePolicy = 'carry' | 'block'
+export type CommissionMode = 'percent' | 'fixed'
 
 export type Policy = {
   currency: CurrencyCode
   commissionPercent: number
+  commissionMode: CommissionMode
+  commissionFixed: number
   dollarRate: number
   bookLimit: number
   dayStart: string
@@ -14,6 +17,8 @@ export type Policy = {
 const DEFAULT_POLICY: Policy = {
   currency: 'SYP',
   commissionPercent: 7,
+  commissionMode: 'percent',
+  commissionFixed: 1000,
   dollarRate: 15000,
   bookLimit: 150,
   dayStart: '00:00',
@@ -27,6 +32,8 @@ export function applyPolicy(next: Policy) {
   policy = {
     currency: next.currency === 'USD' ? 'USD' : 'SYP',
     commissionPercent: next.commissionPercent,
+    commissionMode: next.commissionMode === 'fixed' ? 'fixed' : 'percent',
+    commissionFixed: Number(next.commissionFixed) > 0 ? Math.round(Number(next.commissionFixed)) : DEFAULT_POLICY.commissionFixed,
     dollarRate: next.dollarRate,
     bookLimit: next.bookLimit,
     dayStart: next.dayStart,
@@ -41,6 +48,14 @@ export function currentPolicy() {
 
 export function currentCommission() {
   return policy.commissionPercent
+}
+
+export function currentCommissionMode(): CommissionMode {
+  return policy.commissionMode === 'fixed' ? 'fixed' : 'percent'
+}
+
+export function currentCommissionFixed() {
+  return policy.commissionFixed
 }
 
 export function currentBookLimit() {

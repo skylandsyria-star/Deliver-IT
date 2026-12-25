@@ -1,4 +1,4 @@
-import { money } from '../data'
+import { commissionPolicyLabel, money } from '../data'
 import { captainBalance, currentCycleOrders, elapsedSeconds, isFull, officeProfit, officeShare, ordersByStatus } from '../orders/logic'
 import { useOrders } from '../orders/store'
 import type { OrdersFocus } from '../orders/OrdersPage'
@@ -73,7 +73,7 @@ export function ManagerDashboard({
       id: 'share',
       label: 'حصة المكتب اليوم',
       value: money(share).replace(' ل.س', ''),
-      detail: 'ل.س من أجرة التوصيل فقط',
+      detail: commissionPolicyLabel(),
       go: () => onOpen('reports'),
     },
     {
