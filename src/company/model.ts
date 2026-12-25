@@ -1,4 +1,4 @@
-import type { CurrencyCode, DailyClosePolicy } from './policy'
+import type { CommissionMode, CurrencyCode, DailyClosePolicy } from './policy'
 
 export type SessionRole = 'manager' | 'supervisor'
 
@@ -14,8 +14,24 @@ export type SupervisorAccount = {
 export type CompanySettings = {
   currency: CurrencyCode
   commissionPercent: number
+  commissionMode: CommissionMode
+  commissionFixed: number
   dollarRate: number
   bookLimit: number
+  dayStart: string
+  dayEnd: string
+  dailyClosePolicy: DailyClosePolicy
+}
+
+export type CompanySettingsDraft = {
+  name: string
+  office: string
+  currency: CurrencyCode
+  commissionMode: CommissionMode
+  commissionPercent: string
+  commissionFixed: string
+  dollarRate: string
+  bookLimit: string
   dayStart: string
   dayEnd: string
   dailyClosePolicy: DailyClosePolicy
@@ -43,6 +59,8 @@ export const COMPANY_KEY = 'deliverit.company.v1'
 export const DEFAULT_SETTINGS: CompanySettings = {
   currency: 'SYP',
   commissionPercent: 7,
+  commissionMode: 'percent',
+  commissionFixed: 1000,
   dollarRate: 15000,
   bookLimit: 150,
   dayStart: '00:00',
@@ -101,23 +119,12 @@ function phoneOk(phone: string) {
   return /^09\d{8}$/.test(phone)
 }
 
-export function tryUpdateCompany(
-  company: CompanyAccount,
-  draft: {
-    name: string
-    office: string
-    currency: CurrencyCode
-    commissionPercent: string
-    dollarRate: string
-    bookLimit: string
-    dayStart: string
-    dayEnd: string
-    dailyClosePolicy: DailyClosePolicy
-  },
-): CompanyResult {
+export function tryUpdateCompany(company: CompanyAccount, draft: CompanySettingsDraft): CompanyResult {
   const name = clean(draft.name)
   const office = clean(draft.office)
+  const commissionMode: CommissionMode = draft.commissionMode === 'fixed' ? 'fixed' : 'percent'
   const commissionPercent = Number(clean(draft.commissionPercent).replace(/[^\d.]/g, ''))
+  const commissionFixed = Number(clean(draft.commissionFixed).replace(/[^\d]/g, ''))
   const dollarRate = Number(clean(draft.dollarRate).replace(/[^\d]/g, ''))
   const bookLimit = Number(clean(draft.bookLimit).replace(/[^\d]/g, ''))
   const dayStart = clockValue(draft.dayStart)
@@ -126,6 +133,9 @@ export function tryUpdateCompany(
   if (office.length < 2) return { ok: false, error: 'اكتب اسم المكتب.' }
   if (!Number.isFinite(commissionPercent) || commissionPercent <= 0 || commissionPercent > 100) {
     return { ok: false, error: 'نسبة العمولة رقم بين 1 و 100.' }
+  }
+  if (!Number.isInteger(commissionFixed) || commissionFixed <= 0) {
+    return { ok: false, error: 'المبلغ الثابت مبلغ صحيح أكبر من صفر بالليرة.' }
   }
   if (!Number.isInteger(dollarRate) || dollarRate <= 0) {
     return { ok: false, error: 'سعر صرف الدولار مبلغ صحيح أكبر من صفر.' }
@@ -139,7 +149,10 @@ export function tryUpdateCompany(
   const dailyClosePolicy = draft.dailyClosePolicy === 'block' ? 'block' : 'carry'
   return {
     ok: true,
-    message: 'حُفظت إعدادات الشركة. العمولة والعملة وحد الدفتر واليوم التشغيلي وسياسة الإغلاق تسري على المكتب فوراً.',
+    message:
+      commissionMode === 'fixed'
+        ? 'حُفظت إعدادات الشركة. حصة المكتب مبلغ ثابت عن كل طلب منتهٍ، وتسري فوراً على الطلبات السابقة واللاحقة.'
+        : 'حُفظت إعدادات الشركة. حصة المكتب نسبة من أجرة التوصيل، وتسري فوراً على الطلبات السابقة واللاحقة.',
     company: {
       ...company,
       name,
@@ -147,6 +160,8 @@ export function tryUpdateCompany(
       settings: {
         currency: draft.currency === 'USD' ? 'USD' : 'SYP',
         commissionPercent,
+        commissionMode,
+        commissionFixed,
         dollarRate,
         bookLimit,
         dayStart,

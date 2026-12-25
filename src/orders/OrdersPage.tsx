@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { damascusClock, money, waitLabel, waitTone } from '../data'
+import { commissionPolicyLabel, damascusClock, money, waitLabel, waitTone } from '../data'
 import {
   STATUS_LABEL,
   elapsedSeconds,
@@ -271,6 +271,11 @@ export function OrdersPage({ now, focus, readOnly = false }: { now: number; focu
                 apply(result)
                 return result
               }}
+              onUpdateFee={(fee) => {
+                const result = ordersApi.updateFee(active.number, fee)
+                apply(result)
+                return result
+              }}
               onComplete={() => {
                 const result = ordersApi.completeOrder(active.number)
                 apply(result)
@@ -360,6 +365,7 @@ function Composer({
         أجرة التوصيل (ل.س)
         <input data-testid="field-fee" inputMode="numeric" value={draft.fee} onChange={(event) => update('fee', event.target.value)} />
       </label>
+      <p className="fine">حصة المكتب حسب سياسة المدير: {commissionPolicyLabel()}.</p>
       {error ? <p className="banner bad" data-testid="error">{error}</p> : null}
       <div className="row-actions">
         <button type="button" className="btn ghost" onClick={onCancel}>تراجع</button>
@@ -482,12 +488,14 @@ function OrderDetail({
   order,
   readOnly = false,
   onAssign,
+  onUpdateFee,
   onComplete,
   onCancel,
 }: {
   order: Order
   readOnly?: boolean
   onAssign: (captainId: string, reason: string) => Result
+  onUpdateFee: (fee: string) => Result
   onComplete: () => Result
   onCancel: (reason: string, consume: boolean) => Result
 }) {
@@ -496,6 +504,7 @@ function OrderDetail({
   const [captainId, setCaptainId] = useState('')
   const [override, setOverride] = useState('')
   const [reason, setReason] = useState('')
+  const [feeDraft, setFeeDraft] = useState(String(order.fee))
   const [consume, setConsume] = useState(false)
   const [confirm, setConfirm] = useState<'complete' | 'cancel' | null>(null)
   const [error, setError] = useState('')
@@ -503,6 +512,7 @@ function OrderDetail({
   const needsOverride = chosen ? isFull(state, chosen) : false
   const share = officeShare(order.fee)
   const activeCaptains = state.captains.filter((item) => item.active)
+  const canEditFee = !readOnly && (order.status === 'waiting' || order.status === 'assigned')
 
   return (
     <article className="order-detail" data-testid="detail">
@@ -553,7 +563,10 @@ function OrderDetail({
         <div className="composer assign-box">
           {confirm === 'complete' ? (
             <div className="confirm">
-              <p>الإنهاء يستهلك ورقة ويجعل الأجرة داخلة في إغلاق اليوم. لا تراجع من هذه الشاشة.</p>
+              <p>
+                الإنهاء يستهلك ورقة ويجعل حصة المكتب {money(share)} داخلة في إغلاق اليوم حسب {commissionPolicyLabel()}.
+                لا تراجع من هذه الشاشة.
+              </p>
               <div className="row-actions">
                 <button type="button" className="btn ghost" onClick={() => setConfirm(null)}>تراجع</button>
                 <button type="button" className="btn primary" data-testid="confirm-complete" onClick={() => onComplete()}>
@@ -579,9 +592,29 @@ function OrderDetail({
         <div><dt>الكابتن</dt><dd>{captain ? captain.name : 'لم يُسند'}</dd></div>
         <div>
           <dt>حصة المكتب</dt>
-          <dd className="num">{order.status === 'completed' ? money(share) : 'لا تُستحق'}</dd>
+          <dd className="num">{order.status === 'completed' ? money(share) : `تُستحق عند الإنهاء · ${money(share)}`}</dd>
         </div>
       </dl>
+      {canEditFee ? (
+        <form
+          className="composer"
+          data-testid="fee-form"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const result = onUpdateFee(feeDraft)
+            setError(result.ok ? '' : result.error)
+          }}
+        >
+          <label>
+            تعديل أجرة التوصيل قبل الإنهاء (ل.س)
+            <input data-testid="edit-fee" inputMode="numeric" value={feeDraft} onChange={(event) => setFeeDraft(event.target.value)} />
+          </label>
+          <p className="fine">{commissionPolicyLabel()}.</p>
+          <div className="row-actions">
+            <button type="submit" className="btn ghost" data-testid="save-fee">حفظ الأجرة</button>
+          </div>
+        </form>
+      ) : null}
       {order.assignedAt || order.closedAt ? (
         <p className="fine">
           {order.assignedAt ? `الإسناد ${damascusClock(order.assignedAt)}` : null}

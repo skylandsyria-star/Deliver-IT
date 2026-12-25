@@ -1,4 +1,4 @@
-import { currentPolicy, operatingProgress } from './company/policy'
+import { currentCommissionMode, currentPolicy, operatingProgress } from './company/policy'
 
 export type SectionId =
   | 'home'
@@ -69,7 +69,7 @@ export const NAV: NavItem[] = [
     label: 'التحصيل',
     icon: 'collection',
     purpose: 'حصة المكتب من الكباتن، والدفعات، والذمم المستحقة.',
-    note: 'تُحسب الحصة من أجرة التوصيل فقط، وعلى الطلبات المنتهية.',
+    note: 'حصة المكتب نسبة من الأجرة أو مبلغ ثابت عن كل طلب منتهٍ، حسب إعداد المدير.',
   },
   {
     id: 'inventory',
@@ -120,8 +120,16 @@ export const SHORTCUTS = ['إضافة طلب', 'تسجيل دين', 'إغلاق 
 export const FEATURES = [
   'قائمة انتظار حيّة تُرتّب الأقدم أولاً، ويتبدّل لونها عند 5 و7 و15 دقيقة.',
   'دفتر فواتير لكل كابتن، وإغلاق حسابه وحده حين ينهي ورديته.',
-  'حصة المكتب من أجرة التوصيل فقط، ثم ديون ودفعات دون تكرار الإيراد.',
+  'حصة المكتب نسبة من الأجرة أو مبلغ ثابت عن كل طلب ينفّذه الكابتن، ثم ديون ودفعات دون تكرار الإيراد.',
 ]
+
+export function commissionPolicyLabel() {
+  const policy = currentPolicy()
+  if (currentCommissionMode() === 'fixed') {
+    return `مبلغ ثابت ${money(policy.commissionFixed)} عن كل طلب ينفّذه الكابتن`
+  }
+  return `${policy.commissionPercent}% من أجرة التوصيل`
+}
 
 export function money(value: number) {
   const policy = currentPolicy()

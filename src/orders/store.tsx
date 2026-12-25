@@ -14,6 +14,7 @@ import {
   tryPay,
   trySetCaptainActive,
   trySettleDebt,
+  tryUpdateFee,
   tryUpdateSettings,
   type ActivityDraft,
   type CaptainDraft,
@@ -98,6 +99,7 @@ type OrdersApi = {
   createOrder: (draft: OrderDraft) => Result
   assignOrder: (orderNumber: number, captainId: string, overrideReason: string) => Result
   completeOrder: (orderNumber: number) => Result
+  updateFee: (orderNumber: number, fee: string) => Result
   cancelOrder: (orderNumber: number, reason: string, consumeSheet: boolean) => Result
   openBook: (captainId: string) => Result
   payCaptain: (captainId: string, amount: number) => Result
@@ -135,6 +137,7 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       assignOrder: (orderNumber, captainId, overrideReason) =>
         commit(tryAssign(stateRef.current, orderNumber, captainId, overrideReason, Date.now())),
       completeOrder: (orderNumber) => commit(tryComplete(stateRef.current, orderNumber, Date.now())),
+      updateFee: (orderNumber, fee) => commit(tryUpdateFee(stateRef.current, orderNumber, fee)),
       cancelOrder: (orderNumber, reason, consumeSheet) =>
         commit(tryCancel(stateRef.current, orderNumber, reason, consumeSheet, Date.now())),
       openBook: (captainId) => commit(tryOpenBook(stateRef.current, captainId, Date.now())),

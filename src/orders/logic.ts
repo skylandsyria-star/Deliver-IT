@@ -1,4 +1,11 @@
-import { currentBookLimit, currentCommission, currentDailyClosePolicy, operatingDayYmd } from '../company/policy'
+import {
+  currentBookLimit,
+  currentCommission,
+  currentCommissionFixed,
+  currentCommissionMode,
+  currentDailyClosePolicy,
+  operatingDayYmd,
+} from '../company/policy'
 
 export const BOOK_LIMIT = 150
 export const OFFICE_PERCENT = 7
@@ -206,6 +213,7 @@ export function isFull(state: OfficeState, captain: Captain) {
 }
 
 export function officeShare(fee: number) {
+  if (currentCommissionMode() === 'fixed') return currentCommissionFixed()
   return Math.round((fee * currentCommission()) / 100)
 }
 
@@ -420,6 +428,26 @@ export function tryCreate(state: OfficeState, draft: OrderDraft, now: number): R
     orderNumber: order.number,
     message: `سُجّل الطلب #${order.number} في قائمة الانتظار.`,
     state: { ...state, nextNumber: state.nextNumber + 1, orders: [...state.orders, order] },
+  }
+}
+
+export function tryUpdateFee(state: OfficeState, orderNumber: number, feeText: string): Result {
+  const order = findOrder(state, orderNumber)
+  if (!order) return { ok: false, error: 'الطلب غير موجود.' }
+  if (order.status !== 'waiting' && order.status !== 'assigned') {
+    return { ok: false, error: 'تعديل الأجرة متاح قبل الإنهاء النهائي فقط.' }
+  }
+  const feeDigits = clean(feeText).replace(/[^\d]/g, '')
+  const fee = Number(feeDigits)
+  if (!feeDigits || !Number.isInteger(fee) || fee <= 0) {
+    return { ok: false, error: 'أجرة التوصيل مبلغ صحيح أكبر من صفر.' }
+  }
+  if (fee === order.fee) return { ok: false, error: 'الأجرة لم تتغير.' }
+  return {
+    ok: true,
+    orderNumber: order.number,
+    message: `عُدّلت أجرة #${order.number}. حصة المكتب تُحسب من سياسة المدير الحالية على كل الطلبات المنتهية.`,
+    state: replaceOrder(state, { ...order, fee }),
   }
 }
 

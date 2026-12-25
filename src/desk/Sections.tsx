@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { damascusClock, damascusDayLabel, damascusWeek, damascusYmd, money, type DeskFocus } from '../data'
+import { commissionPolicyLabel, damascusClock, damascusDayLabel, damascusWeek, damascusYmd, money, type DeskFocus } from '../data'
 import {
   STATUS_LABEL,
   captainBalance,
@@ -24,7 +24,7 @@ import { useOrders } from '../orders/store'
 import type { OrdersFocus } from '../orders/OrdersPage'
 import type { SectionId } from '../data'
 import { useCompany } from '../company/store'
-import { currentBookLimit, currentCommission, dailyClosePolicyLabel, inOperatingDay, inOperatingDayOn, operatingDayLabel, operatingDayYmd } from '../company/policy'
+import { currentBookLimit, dailyClosePolicyLabel, inOperatingDay, inOperatingDayOn, operatingDayLabel, operatingDayYmd } from '../company/policy'
 import { DayInventorySection } from './Inventory'
 
 const PLACES = [
@@ -419,7 +419,7 @@ export function CollectionSection({
         <article className="stat glass">
           <p>حصة المكتب اليوم</p>
           <strong className="num">{money(share).replace(' ل.س', '')}</strong>
-          <small>نسبة اليوم من الأجرة المنتهية</small>
+          <small>{commissionPolicyLabel()}</small>
         </article>
         <article className="stat glass">
           <p>أرباح المكتب</p>
@@ -435,7 +435,7 @@ export function CollectionSection({
       <article className="panel glass">
         <header>
           <h2>حسب الكابتن</h2>
-          <span>{currentCommission()}% من الأجرة المنتهية اليوم</span>
+          <span>{commissionPolicyLabel()}</span>
         </header>
         <label className="search collect-search">
           <span>بحث عن كابتن</span>
@@ -460,7 +460,7 @@ export function CollectionSection({
                   <b>{item.name}</b>
                   <span>{rows.length} طلبات منتهية اليوم</span>
                   <small className="num">
-                    نسبة اليوم {money(captainShare)} من {money(captainFees)}
+                    حصة اليوم {money(captainShare)} من أجرة {money(captainFees)}
                   </small>
                   {captainCarried(state, item.id) > 0 ? (
                     <small>باقي من يوم سابق {money(captainCarried(state, item.id))}</small>
@@ -637,9 +637,9 @@ function CaptainCollection({
         </article>
       </div>
       <p className="share-banner" data-testid="collect-share">
-        <span>النسبة</span>
+        <span>حصة المكتب</span>
         <strong className="num">{money(share)}</strong>
-        <small>{currentCommission()}% من إجمالي العمل · مستحقة عند الإغلاق، وليست تحصيلاً</small>
+        <small>{commissionPolicyLabel()} · مستحقة عند الإغلاق، وليست تحصيلاً</small>
       </p>
       <div className="expand-block">
         <button
@@ -668,7 +668,7 @@ function CaptainCollection({
                   </div>
                   <div>
                     <strong className="num">{money(order.fee)}</strong>
-                    <small className="num">النسبة {money(officeShare(order.fee))}</small>
+                    <small className="num">حصة المكتب {money(officeShare(order.fee))}</small>
                   </div>
                 </li>
               ))}
@@ -1212,7 +1212,7 @@ function SettingsSection() {
     ['الشركة', company.name],
     ['المكتب', company.office],
     ['العملة', company.settings.currency === 'USD' ? 'دولار أمريكي' : 'ليرة سورية'],
-    ['حصة المكتب', `${company.settings.commissionPercent}% من أجرة التوصيل`],
+    ['حصة المكتب', commissionPolicyLabel()],
     ['سعر صرف الدولار', `${company.settings.dollarRate} ل.س`],
     ['حد الدفتر', `${company.settings.bookLimit} ورقة لكل كابتن`],
     ['اليوم التشغيلي', operatingDayLabel()],
