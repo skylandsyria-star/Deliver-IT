@@ -1,13 +1,21 @@
 import assert from 'node:assert/strict'
 import {
+  assignableCaptains,
+  captainActiveCount,
+  captainActiveOrders,
+  captainAvailability,
+  captainOnOrder,
+  captainOrderSequence,
   consumedCount,
   elapsedSeconds,
   findCaptain,
+  findOrder,
   isFull,
   matchingOrders,
   officeShare,
   ordersByStatus,
   tryAddActivity,
+  tryAddCaptain,
   tryAddDebt,
   tryAddExpense,
   tryAssign,
@@ -23,6 +31,7 @@ import {
   captainBalance,
   captainCarried,
   captainDue,
+  currentCycleOrders,
   debtRemaining,
   officeProfit,
 } from './logic.ts'
@@ -50,12 +59,73 @@ const shaalan = findCaptain(state, 'shaalan')
 assert.ok(shaalan)
 assert.equal(consumedCount(state, shaalan), 1)
 
-const assigned = tryAssign(state, 1045, 'shaalan', '', now)
+// Captains on an active order are not available for assignment.
+assert.equal(captainOnOrder(state, 'shaalan'), true)
+assert.equal(captainAvailability(state, shaalan), 'assigned')
+assert.equal(assignableCaptains(state).some((captain) => captain.id === 'shaalan'), false)
+assert.equal(assignableCaptains(state).some((captain) => captain.id === 'mazzeh'), false)
+assert.equal(assignableCaptains(state).some((captain) => captain.id === 'malki'), false)
+assert.equal(assignableCaptains(state).some((captain) => captain.id === 'kafr-souseh'), true)
+// Extra order for a busy captain is allowed and numbered after the running ones.
+const busy = tryAssign(state, 1045, 'shaalan', '', now)
+assert.equal(busy.ok, true)
+if (!busy.ok) throw new Error('busy add')
+assert.equal(captainActiveCount(busy.state, 'shaalan'), 2)
+assert.deepEqual(
+  captainActiveOrders(busy.state, 'shaalan').map((order) => order.number),
+  [1034, 1045],
+)
+assert.equal(captainOrderSequence(busy.state, findOrder(busy.state, 1045)!), 2)
+// Closing one order keeps the others open, and the captain stays busy.
+const closedFirst = tryComplete(busy.state, 1045, now + 100)
+assert.equal(closedFirst.ok, true)
+if (!closedFirst.ok) throw new Error('close extra')
+assert.equal(captainOnOrder(closedFirst.state, 'shaalan'), true)
+assert.equal(assignableCaptains(closedFirst.state).some((captain) => captain.id === 'shaalan'), false)
+const closedLast = tryComplete(closedFirst.state, 1034, now + 200)
+assert.equal(closedLast.ok, true)
+if (!closedLast.ok) throw new Error('close last')
+assert.equal(captainOnOrder(closedLast.state, 'shaalan'), false)
+assert.equal(assignableCaptains(closedLast.state).some((captain) => captain.id === 'shaalan'), true)
+// Selective close of a middle order renumbers the rest.
+const many = tryAssign(busy.state, 1041, 'shaalan', '', now + 150)
+assert.equal(many.ok, true)
+if (!many.ok) throw new Error('third')
+assert.deepEqual(
+  captainActiveOrders(many.state, 'shaalan').map((order) => order.number),
+  [1034, 1045, 1041],
+)
+const closeMiddle = tryComplete(many.state, 1045, now + 160)
+assert.equal(closeMiddle.ok, true)
+if (!closeMiddle.ok) throw new Error('close middle')
+assert.deepEqual(
+  captainActiveOrders(closeMiddle.state, 'shaalan').map((order) => order.number),
+  [1034, 1041],
+)
+assert.equal(captainOrderSequence(closeMiddle.state, findOrder(closeMiddle.state, 1041)!), 2)
+
+const addedA = tryAddCaptain(state, { name: 'بشار', phone: '0933000001' }, now)
+assert.equal(addedA.ok, true)
+if (!addedA.ok) throw new Error('add a')
+state = addedA.state
+const freeA = state.captains[state.captains.length - 1].id
+const addedB = tryAddCaptain(state, { name: 'كابتن تجريبي', phone: '0933000002' }, now + 1)
+assert.equal(addedB.ok, true)
+if (!addedB.ok) throw new Error('add b')
+state = addedB.state
+const freeB = state.captains[state.captains.length - 1].id
+
+const assigned = tryAssign(state, 1045, freeA, '', now)
 assert.equal(assigned.ok, true)
 if (!assigned.ok) throw new Error('assign')
 state = assigned.state
 assert.equal(ordersByStatus(state, 'waiting').some((order) => order.number === 1045), false)
-assert.equal(consumedCount(state, findCaptain(state, 'shaalan')!), 1)
+assert.equal(consumedCount(state, findCaptain(state, freeA)!), 0)
+assert.equal(assignableCaptains(state).some((captain) => captain.id === freeA), false)
+const doubleBooked = tryAssign(state, 1044, freeA, '', now)
+assert.equal(doubleBooked.ok, true)
+if (!doubleBooked.ok) throw new Error('double booked')
+assert.equal(captainActiveCount(doubleBooked.state, freeA), 2)
 
 const suspended = tryAssign(state, 1044, 'malki', '', now)
 assert.equal(suspended.ok, false)
@@ -68,7 +138,7 @@ if (!overridden.ok) throw new Error('override')
 state = overridden.state
 assert.equal(consumedCount(state, findCaptain(state, 'kafr-souseh')!), 150)
 
-const stillOpen = tryAssign(state, 1043, 'bab-touma', '', now)
+const stillOpen = tryAssign(state, 1043, freeB, '', now)
 assert.equal(stillOpen.ok, true)
 if (!stillOpen.ok) throw new Error('other captain')
 state = stillOpen.state
@@ -77,8 +147,9 @@ const completed = tryComplete(state, 1045, now + 1000)
 assert.equal(completed.ok, true)
 if (!completed.ok) throw new Error('complete')
 state = completed.state
-assert.equal(consumedCount(state, findCaptain(state, 'shaalan')!), 2)
-assert.equal(state.orders.find((order) => order.number === 1045)?.bookNumber, '3')
+assert.equal(consumedCount(state, findCaptain(state, freeA)!), 1)
+assert.equal(state.orders.find((order) => order.number === 1045)?.bookNumber, '22')
+assert.equal(assignableCaptains(state).some((captain) => captain.id === freeA), true)
 
 const overLimit = tryComplete(state, 1044, now + 2000)
 assert.equal(overLimit.ok, true)
@@ -92,6 +163,7 @@ if (!cancelSheet.ok) throw new Error('cancel sheet')
 const beforeMazzeh = consumedCount(state, findCaptain(state, 'mazzeh')!)
 state = cancelSheet.state
 assert.equal(consumedCount(state, findCaptain(state, 'mazzeh')!), beforeMazzeh + 1)
+assert.equal(assignableCaptains(state).some((captain) => captain.id === 'mazzeh'), true)
 
 const cancelFree = tryCancel(state, 1042, 'عنوان غير واضح', true, now + 4000)
 assert.equal(cancelFree.ok, true)
@@ -103,13 +175,14 @@ assert.equal(cancelled?.bookNumber, null)
 
 const created = tryCreate(
   state,
-  { customerName: 'عميل جديد', phone: '0933111999', pickup: 'طرطوس', dropoff: 'كورنيش', fee: '16000' },
+  { customerName: 'عميل جديد', phone: '0933111999', pickup: 'طرطوس', dropoff: 'كورنيش', items: 'دواء من الصيدلية', fee: '16000' },
   now + 5000,
 )
 assert.equal(created.ok, true)
 if (!created.ok) throw new Error('create')
 assert.equal(created.orderNumber, 1046)
 state = created.state
+assert.equal(state.orders.find((order) => order.number === 1046)?.items, 'دواء من الصيدلية')
 assert.equal(state.nextNumber, 1047)
 assert.equal(state.orders.filter((order) => order.number === 1046).length, 1)
 const feeEdit = tryUpdateFee(state, 1046, '17500')
@@ -166,6 +239,15 @@ if (!closed.ok) throw new Error('close day')
 assert.equal(captainDue(closed.state, 'mazzeh'), 0)
 assert.ok((closed.state.closes[0].orderNumbers ?? []).length > 0)
 assert.equal(closed.state.orders.filter((order) => order.status === 'completed' && (order.closedAt ?? 0) > closed.state.lastClosedAt).length, 0)
+// Active day data is zeroed after close, and incomplete orders are flagged for review.
+assert.equal(currentCycleOrders(closed.state).length, 0)
+assert.equal(ordersByStatus(closed.state, 'waiting').length, 0)
+assert.equal(ordersByStatus(closed.state, 'assigned').length, 0)
+assert.equal(ordersByStatus(closed.state, 'completed').length, 0)
+assert.equal(ordersByStatus(closed.state, 'cancelled').length, 0)
+assert.ok(closed.state.closes[0].incompleteOrders.length > 0)
+assert.equal(closed.state.closes[0].profit, closed.state.closes[0].share)
+assert.equal(captainActiveCount(closed.state, freeA), 0)
 assert.equal(captainBalance(closed.state, 'mazzeh'), captainBalance(state, 'mazzeh'))
 assert.equal(captainCarried(closed.state, 'bab-touma'), unpaidBeforeClose)
 assert.equal(captainBalance(closed.state, 'bab-touma'), unpaidBeforeClose)

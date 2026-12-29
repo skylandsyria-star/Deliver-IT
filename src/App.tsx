@@ -3,16 +3,23 @@ import { NAV, SHORTCUTS, damascusGreeting, damascusNow, money, waitLabel, waitTo
 import { operatingOpenLabel } from './company/policy'
 import { Icon } from './icons'
 import { SectionView } from './desk/Sections'
+import { CloseDayDialog } from './desk/Inventory'
 import { OrdersPage, type OrdersFocus } from './orders/OrdersPage'
-import { captainBalance, currentCycleOrders, elapsedSeconds, isFull, officeProfit, officeShare, ordersByStatus } from './orders/logic'
+import { captainBalance, currentCycleOrders, cycleClosedToday, elapsedSeconds, isFull, officeProfit, officeShare, ordersByStatus } from './orders/logic'
 import { OrdersProvider, useOrders } from './orders/store'
-import { Gate } from './company/Gate'
+import { CompanyLogin } from './auth/Login'
+import { replacePath, usePath } from './auth/router'
 import { ManagerApp } from './company/ManagerApp'
+import AboutPage from './about/AboutPage'
 import { officeLabel } from './company/model'
 import { CompanyProvider, useCompany } from './company/store'
 import { WelcomePopup } from './company/Welcome'
 import { ThemeProvider, ThemeSwitcher } from './theme'
+import { MotionBg } from './ui/MotionBg'
+import { BrandLogo } from './ui/BrandLogo'
 import { useWindowScrollMemory } from './ui/state'
+import { SyncAlert, SyncStatusButton } from './SyncAlert'
+import { InstallAppButton } from './ui/InstallApp'
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { broken: boolean }> {
   state = { broken: false }
@@ -46,31 +53,72 @@ export default function App() {
   return (
     <ErrorBoundary>
       <ThemeProvider>
-        <OrdersProvider>
-          <CompanyProvider>
+        <CompanyProvider>
+          <OrderStoreGate>
+            <SyncAlert />
             <Root />
-          </CompanyProvider>
-        </OrdersProvider>
+          </OrderStoreGate>
+        </CompanyProvider>
       </ThemeProvider>
     </ErrorBoundary>
   )
 }
 
+// كل شركة لها قاعدة بيانات مستقلة. معرّف الشركة في الجلسة يختار القاعدة.
+function OrderStoreGate({ children }: { children: ReactNode }) {
+  const { activeCompanyId, company } = useCompany()
+  return (
+    <OrdersProvider
+      key={activeCompanyId ?? 'guest'}
+      companyId={activeCompanyId}
+      branch={`${company.name} · ${company.office}`}
+    >
+      {children}
+    </OrdersProvider>
+  )
+}
+
 function Root() {
   const { role } = useCompany()
-  if (!role) return <Gate />
+  const path = usePath()
+
+  useEffect(() => {
+    if (path === '/login/administrator') {
+      // واجهة المالك صفحة مستقلة في مجلد administrator بجذر الموقع.
+      window.location.replace('/administrator/')
+      return
+    }
+    if (path === '/about') return
+    if (!role && path !== '/login') replacePath('/login')
+    else if (role && path === '/login') replacePath('/')
+  }, [path, role])
+
+  if (path === '/login/administrator') return null
+  if (path === '/about') return <AboutPage />
+  if (!role) return <CompanyLogin />
   if (role === 'manager') return <ManagerApp />
   return <Shell />
 }
 
+const TOP_NAV_IDS: SectionId[] = ['home', 'orders', 'captains', 'customers']
+const DRAWER_GROUPS: { title: string; ids: SectionId[] }[] = [
+  { title: 'المالية', ids: ['collection', 'inventory', 'debts', 'expenses'] },
+  { title: 'عام', ids: ['activity', 'reports', 'settings'] },
+]
+
 function Shell() {
   const [section, setSection] = useState<SectionId>('home')
+  const [menuOpen, setMenuOpen] = useState(false)
   const [welcome, setWelcome] = useState(true)
   const [now, setNow] = useState(() => new Date())
   const [focus, setFocus] = useState<OrdersFocus>(null)
   const [deskFocus, setDeskFocus] = useState<DeskFocus>(null)
+  const [closeOpen, setCloseOpen] = useState(false)
+  const [closeNotice, setCloseNotice] = useState('')
+  const { state } = useOrders()
   const { company, leave } = useCompany()
   const office = officeLabel(company)
+  const closedToday = cycleClosedToday(state, Date.now())
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 1000)
@@ -79,7 +127,10 @@ function Shell() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setWelcome(false)
+      if (event.key === 'Escape') {
+        setWelcome(false)
+        setMenuOpen(false)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -103,6 +154,21 @@ function Shell() {
     setWelcome(false)
   }
 
+  function selectSection(id: SectionId) {
+    if (id === 'orders') {
+      setFocus(null)
+      setDeskFocus(null)
+      setSection('orders')
+      setWelcome(false)
+    } else {
+      openSection(id)
+    }
+    setMenuOpen(false)
+  }
+
+  const topNav = NAV.filter((item) => TOP_NAV_IDS.includes(item.id))
+  const navById = (id: SectionId) => NAV.find((item) => item.id === id)
+
   function openOrder(orderNumber: number) {
     openOrders({ orderNumber })
   }
@@ -116,6 +182,7 @@ function Shell() {
     else if (label === 'تسجيل دين') openSection('debts', { compose: 'debt' })
     else if (label === 'إغلاق حساب كابتن') openSection('collection', { compose: 'closeCaptain' })
     else if (label === 'إضافة مصروف') openSection('expenses', { compose: 'expense' })
+    else if (label === 'إغلاق اليوم') setCloseOpen(true)
   }
 
   return (
@@ -128,20 +195,31 @@ function Shell() {
         <div className="wash" />
       </div>
 
+      <MotionBg opacity={0.22} particles={18} />
+
       <div className="app">
         <aside className="sidebar glass">
           <div className="brand">
-            <span className="mark" aria-hidden="true">
-              <Icon name="captains" />
-            </span>
-            <span>
-              <strong>DeliverIT</strong>
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              aria-label="فتح القائمة الجانبية"
+              aria-expanded={menuOpen}
+              data-testid="mobile-menu-open"
+              onClick={() => setMenuOpen(true)}
+            >
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              </svg>
+            </button>
+            <span className="brand-text">
+              <BrandLogo />
               <small>نظام التوصيل الذكي</small>
             </span>
           </div>
 
           <p className="nav-label">القائمة</p>
-          <nav aria-label="أقسام النظام">
+          <nav className="sidebar-nav" aria-label="أقسام النظام">
             {NAV.map((item) => (
               <button
                 key={item.id}
@@ -149,19 +227,24 @@ function Shell() {
                 className={item.id === section ? 'nav-item active' : 'nav-item'}
                 aria-current={item.id === section ? 'page' : undefined}
                 data-testid={`nav-${item.id}`}
-                onClick={() => {
-                  if (item.id === 'orders') {
-                    setFocus(null)
-                    setDeskFocus(null)
-                    setSection('orders')
-                    setWelcome(false)
-                  } else {
-                    openSection(item.id)
-                  }
-                }}
+                onClick={() => selectSection(item.id)}
               >
                 <span>{item.label}</span>
                 <Icon name={item.icon} />
+              </button>
+            ))}
+          </nav>
+          <nav className="mobile-tabs" aria-label="الأقسام الرئيسية">
+            {topNav.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={item.id === section ? 'nav-item active' : 'nav-item'}
+                aria-current={item.id === section ? 'page' : undefined}
+                data-testid={`mobile-tab-${item.id}`}
+                onClick={() => selectSection(item.id)}
+              >
+                <span>{item.id === 'home' ? 'الرئيسية' : item.label}</span>
               </button>
             ))}
           </nav>
@@ -180,10 +263,22 @@ function Shell() {
           <header className="topbar">
             <div>
               <p className="eyebrow">{damascusGreeting(now)}</p>
-              <h1>{section === 'home' ? 'تشغيل اليوم' : current.label}</h1>
+              <h1>{section === 'home' ? 'تشغيل اليوم' : current.label === 'التقارير والجرد' ? 'التقارير' : current.label}</h1>
               <p className="sub">{office} · {clock.dateLabel}</p>
             </div>
             <div className="top-actions">
+              <InstallAppButton />
+              <SyncStatusButton />
+              <button
+                type="button"
+                className="chip close-day-chip"
+                data-testid="topbar-close-day"
+                disabled={closedToday}
+                title={closedToday ? 'أُغلق هذا اليوم التشغيلي مرة واحدة. يمكن الإغلاق مجدداً في اليوم التشغيلي التالي.' : undefined}
+                onClick={() => setCloseOpen(true)}
+              >
+                إغلاق اليوم
+              </button>
               <ThemeSwitcher />
               <button type="button" className="chip" data-testid="supervisor-leave-top" onClick={leave}>
                 خروج
@@ -196,6 +291,10 @@ function Shell() {
               </time>
             </div>
           </header>
+
+          {closeNotice ? (
+            <p className="banner ok" role="status" data-testid="close-day-notice">{closeNotice}</p>
+          ) : null}
 
           {section === 'home' ? (
             <Home
@@ -213,12 +312,71 @@ function Shell() {
             <SectionView
               section={section}
               onOpenOrders={openOrders}
+              onOpenReports={() => openSection('reports')}
               deskFocus={deskFocus}
               onDeskFocus={setDeskFocus}
             />
           )}
         </main>
       </div>
+
+      {menuOpen ? (
+        <div className="drawer-root">
+          <button type="button" className="drawer-scrim" aria-label="إغلاق القائمة" onClick={() => setMenuOpen(false)} />
+          <aside className="drawer" role="dialog" aria-modal="true" aria-label="القائمة الجانبية">
+            <header className="drawer-head">
+              <div className="brand">
+                <span className="brand-text">
+                  <BrandLogo />
+                  <small>{office}</small>
+                </span>
+              </div>
+              <button type="button" className="icon-btn drawer-close" aria-label="إغلاق القائمة" data-testid="mobile-menu-close" onClick={() => setMenuOpen(false)}>
+                <Icon name="close" />
+              </button>
+            </header>
+            <div className="drawer-body">
+              {DRAWER_GROUPS.map((group, index) => (
+                <div key={group.title} className="drawer-group">
+                  {index > 0 ? <hr className="drawer-divider" /> : null}
+                  <p className="drawer-group-title">{group.title}</p>
+                  {group.ids.map((id) => {
+                    const item = navById(id)
+                    if (!item) return null
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className={id === section ? 'drawer-item active' : 'drawer-item'}
+                        aria-current={id === section ? 'page' : undefined}
+                        data-testid={`drawer-nav-${id}`}
+                        onClick={() => selectSection(id)}
+                      >
+                        <Icon name={item.icon} />
+                        <span>{item.label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              ))}
+            </div>
+            <footer className="drawer-foot">
+              <span className="live"><i /> متصل</span>
+              <strong>المشرف</strong>
+              <button type="button" className="btn ghost profile-exit" onClick={leave}>
+                خروج
+              </button>
+            </footer>
+          </aside>
+        </div>
+      ) : null}
+
+      {closeOpen ? (
+        <CloseDayDialog
+          onClose={() => setCloseOpen(false)}
+          onClosed={(message) => setCloseNotice(message)}
+        />
+      ) : null}
 
       {welcome ? <WelcomePopup clock={clock.clock} onEnter={() => setWelcome(false)} /> : null}
     </div>
@@ -254,6 +412,7 @@ function Home({
   const full = state.captains.filter((captain) => captain.active && isFull(state, captain))
   const late = waiting.filter((order) => elapsedSeconds(order, now) > 15 * 60)
   const preview = waiting.slice(0, 4)
+  const closedToday = cycleClosedToday(state, Date.now())
 
   const alerts = [
     ...full.map((captain) => ({
@@ -319,7 +478,10 @@ function Home({
           <button
             key={label}
             type="button"
-            className="chip action"
+            className={label === 'إغلاق اليوم' ? 'chip action close-day-action' : 'chip action'}
+            data-testid={label === 'إغلاق اليوم' ? 'home-close-day' : undefined}
+            disabled={label === 'إغلاق اليوم' && closedToday}
+            title={label === 'إغلاق اليوم' && closedToday ? 'أُغلق هذا اليوم التشغيلي مرة واحدة. يمكن الإغلاق مجدداً في اليوم التشغيلي التالي.' : undefined}
             onClick={() => (label === 'إضافة طلب' ? onCompose() : onShortcut(label))}
           >
             {label}

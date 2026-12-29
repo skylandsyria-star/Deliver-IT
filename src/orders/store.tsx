@@ -18,6 +18,7 @@ import {
   tryRestoreOrder,
   trySetCaptainActive,
   trySetCaptainShift,
+  tryUpdateCaptain,
   trySettleDebt,
   tryUpdateCustomer,
   tryUpdateFee,
@@ -33,11 +34,10 @@ import {
   type Result,
 } from './logic'
 import { EMPTY_CYCLE, customersFromOrders } from './logic'
-import { createSeed } from './seed'
+import { createEmptyState } from './seed'
 import { IMPORTED_CUSTOMERS } from './imported-customers'
-import { notifyDayClosed, notifyOrderEvent, notifyPaymentRecorded } from '../webhooks/svix'
-
-const STORAGE_KEY = 'deliverit.orders.v1'
+import { companyDbKey } from '../admin/companies'
+import { queueOfficeStateSave } from '../sync'
 
 function cycleFields(parsed: {
   lastClosedAt?: number
@@ -50,20 +50,36 @@ function cycleFields(parsed: {
     lastClosedDay: typeof parsed.lastClosedDay === 'string' ? parsed.lastClosedDay : EMPTY_CYCLE.lastClosedDay,
     carriedByCaptain:
       parsed.carriedByCaptain && typeof parsed.carriedByCaptain === 'object' ? parsed.carriedByCaptain : EMPTY_CYCLE.carriedByCaptain,
-    closes: Array.isArray(parsed.closes) ? parsed.closes : EMPTY_CYCLE.closes,
+    closes: Array.isArray(parsed.closes)
+      ? parsed.closes.map((close) => ({
+          ...close,
+          profit: typeof close.profit === 'number' ? close.profit : close.share ?? 0,
+          incompleteOrders: Array.isArray(close.incompleteOrders) ? close.incompleteOrders : [],
+        }))
+      : EMPTY_CYCLE.closes,
   }
 }
 
-function withImportedCustomers(customers: OfficeState['customers']): OfficeState['customers'] {
+function normalizeOrders(orders: OfficeState['orders']): OfficeState['orders'] {
+  return orders.map((order) => ({
+    ...order,
+    items: typeof order.items === 'string' ? order.items : '',
+    archivedAt: order.archivedAt ?? null,
+  }))
+}
+
+function withImportedCustomers(customers: OfficeState['customers'], hasData: boolean): OfficeState['customers'] {
+  if (!hasData) return customers
   const known = new Set(customers.map((customer) => customer.id))
   const missing = IMPORTED_CUSTOMERS.filter((customer) => !known.has(customer.id))
   return missing.length ? [...customers, ...missing] : customers
 }
 
-function loadState(): OfficeState {
+function loadState(storageKey: string | null, branch: string): OfficeState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return createSeed()
+    if (!storageKey) return createEmptyState(branch)
+    const raw = localStorage.getItem(storageKey)
+    if (!raw) return createEmptyState(branch)
     const parsed = JSON.parse(raw) as Omit<Partial<OfficeState>, 'version'> & {
       version?: number
       nextNumber?: number
@@ -73,24 +89,25 @@ function loadState(): OfficeState {
       customerCategories?: OfficeState['customerCategories']
     }
     if (!Array.isArray(parsed.orders) || !Array.isArray(parsed.captains) || parsed.nextNumber == null) {
-      return createSeed()
+      return createEmptyState(branch)
     }
-    const seed = createSeed()
     const storedBranch = parsed.settings?.branch?.replaceAll('فرع', 'مكتب')
     const desk = {
-      debts: Array.isArray(parsed.debts) ? parsed.debts : seed.debts,
-      expenses: Array.isArray(parsed.expenses) ? parsed.expenses : seed.expenses,
-      activity: Array.isArray(parsed.activity) ? parsed.activity : seed.activity,
-      settings: storedBranch ? { branch: storedBranch } : seed.settings,
+      debts: Array.isArray(parsed.debts) ? parsed.debts : [],
+      expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
+      activity: Array.isArray(parsed.activity) ? parsed.activity : [],
+      settings: storedBranch ? { branch: storedBranch } : { branch },
     }
     const captains = parsed.captains.map((captain) => ({ ...captain, shiftId: captain.shiftId ?? null }))
     const rawCustomers = Array.isArray(parsed.customers) ? parsed.customers : customersFromOrders(parsed.orders)
+    const hasData = parsed.orders.length > 0 || rawCustomers.length > 0
     const customers = withImportedCustomers(
       rawCustomers.map((customer) => ({
         ...customer,
         category: typeof customer.category === 'string' && customer.category.trim() ? customer.category : INDIVIDUAL_CUSTOMER,
         logo: typeof customer.logo === 'string' && customer.logo.startsWith('data:image/') ? customer.logo : null,
       })),
+      hasData,
     )
     const customerCategories = Array.isArray(parsed.customerCategories)
       ? parsed.customerCategories.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
@@ -100,7 +117,7 @@ function loadState(): OfficeState {
         version: 8,
         nextNumber: parsed.nextNumber,
         captains,
-        orders: parsed.orders,
+        orders: normalizeOrders(parsed.orders),
         customers,
         customerCategories,
         payments: [],
@@ -115,12 +132,12 @@ function loadState(): OfficeState {
       parsed.version === 7 ||
       parsed.version === 8
     ) {
-      if (parsed.version === 4 && !Array.isArray(parsed.payments)) return createSeed()
+      if (parsed.version === 4 && !Array.isArray(parsed.payments)) return createEmptyState(branch)
       return {
         version: 8,
         nextNumber: parsed.nextNumber,
         captains,
-        orders: parsed.orders,
+        orders: normalizeOrders(parsed.orders),
         customers,
         customerCategories,
         payments: Array.isArray(parsed.payments) ? parsed.payments : [],
@@ -128,9 +145,9 @@ function loadState(): OfficeState {
         ...cycleFields(parsed),
       }
     }
-    return createSeed()
+    return createEmptyState(branch)
   } catch {
-    return createSeed()
+    return createEmptyState(branch)
   }
 }
 
@@ -155,25 +172,36 @@ type OrdersApi = {
   updateCustomer: (customerId: string, draft: CustomerDraft) => CustomerResult
   addCustomerCategory: (name: string) => CustomerResult
   setCaptainActive: (captainId: string, active: boolean) => Result
+  updateCaptain: (captainId: string, draft: CaptainDraft) => Result
   deleteCaptain: (captainId: string) => Result
   setCaptainShift: (captainId: string, shiftId: string | null) => Result
-  resetDemo: () => void
 }
 
 const OrdersContext = createContext<OrdersApi | null>(null)
 
-export function OrdersProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<OfficeState>(loadState)
+export function OrdersProvider({
+  companyId,
+  branch = 'المكتب الرئيسي',
+  children,
+}: {
+  companyId: string | null
+  branch?: string
+  children: ReactNode
+}) {
+  const storageKey = companyId ? companyDbKey(companyId, 'orders') : null
+  const [state, setState] = useState<OfficeState>(() => loadState(storageKey, branch))
   const stateRef = useRef(state)
   stateRef.current = state
 
   useEffect(() => {
+    if (!storageKey || !companyId) return
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+      localStorage.setItem(storageKey, JSON.stringify(state))
     } catch {
       // التخزين ممتلئ أو غير متاح. نُبقي الحالة في الذاكرة حتى لا يتعطل التطبيق.
     }
-  }, [state])
+    queueOfficeStateSave(companyId, state)
+  }, [state, storageKey, companyId])
 
   const api = useMemo<OrdersApi>(() => {
     const commit = (result: Result) => {
@@ -184,33 +212,20 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       if (result.ok) setState(result.state)
       return result
     }
-    const notify = (result: Result, event: 'order.created' | 'order.assigned' | 'order.completed' | 'order.cancelled') => {
-      if (result.ok) notifyOrderEvent(event, result.state, result.orderNumber)
-      return result
-    }
+    // إشعارات الويب هوك تُرسل من الخادم بعد حفظ حالة المكتب (لا من المتصفح).
     return {
       state,
-      createOrder: (draft) => notify(commit(tryCreate(stateRef.current, draft, Date.now())), 'order.created'),
+      createOrder: (draft) => commit(tryCreate(stateRef.current, draft, Date.now())),
       assignOrder: (orderNumber, captainId, overrideReason) =>
-        notify(commit(tryAssign(stateRef.current, orderNumber, captainId, overrideReason, Date.now())), 'order.assigned'),
-      completeOrder: (orderNumber) =>
-        notify(commit(tryComplete(stateRef.current, orderNumber, Date.now())), 'order.completed'),
+        commit(tryAssign(stateRef.current, orderNumber, captainId, overrideReason, Date.now())),
+      completeOrder: (orderNumber) => commit(tryComplete(stateRef.current, orderNumber, Date.now())),
       updateFee: (orderNumber, fee) => commit(tryUpdateFee(stateRef.current, orderNumber, fee)),
       cancelOrder: (orderNumber, reason, consumeSheet) =>
-        notify(commit(tryCancel(stateRef.current, orderNumber, reason, consumeSheet, Date.now())), 'order.cancelled'),
-      restoreOrder: (orderNumber) =>
-        notify(commit(tryRestoreOrder(stateRef.current, orderNumber, Date.now())), 'order.created'),
+        commit(tryCancel(stateRef.current, orderNumber, reason, consumeSheet, Date.now())),
+      restoreOrder: (orderNumber) => commit(tryRestoreOrder(stateRef.current, orderNumber, Date.now())),
       openBook: (captainId) => commit(tryOpenBook(stateRef.current, captainId, Date.now())),
-      payCaptain: (captainId, amount) => {
-        const result = commit(tryPay(stateRef.current, captainId, amount, Date.now()))
-        if (result.ok) notifyPaymentRecorded(result.state, captainId, amount)
-        return result
-      },
-      closeDay: () => {
-        const result = commit(tryCloseDay(stateRef.current, Date.now()))
-        if (result.ok) notifyDayClosed(result.state)
-        return result
-      },
+      payCaptain: (captainId, amount) => commit(tryPay(stateRef.current, captainId, amount, Date.now())),
+      closeDay: () => commit(tryCloseDay(stateRef.current, Date.now())),
       addDebt: (draft) => commit(tryAddDebt(stateRef.current, draft, Date.now())),
       settleDebt: (debtId, amount) => commit(trySettleDebt(stateRef.current, debtId, amount, Date.now())),
       addExpense: (draft) => commit(tryAddExpense(stateRef.current, draft, Date.now())),
@@ -221,9 +236,9 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       updateCustomer: (customerId, draft) => commitCustomer(tryUpdateCustomer(stateRef.current, customerId, draft)),
       addCustomerCategory: (name) => commitCustomer(tryAddCustomerCategory(stateRef.current, name)),
       setCaptainActive: (captainId, active) => commit(trySetCaptainActive(stateRef.current, captainId, active)),
+      updateCaptain: (captainId, draft) => commit(tryUpdateCaptain(stateRef.current, captainId, draft)),
       deleteCaptain: (captainId) => commit(tryDeleteCaptain(stateRef.current, captainId)),
       setCaptainShift: (captainId, shiftId) => commit(trySetCaptainShift(stateRef.current, captainId, shiftId)),
-      resetDemo: () => setState(createSeed(Date.now())),
     }
   }, [state])
 

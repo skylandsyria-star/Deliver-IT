@@ -1,26 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
-import { commissionPolicyLabel, damascusWeek, damascusYmd, money } from '../data'
+import { commissionPolicyLabel, money } from '../data'
 import {
   captainBalance,
   consumedCount,
-  currentCycleOrders,
   isFull,
-  officeProfit,
-  officeShare,
   textMatches,
   type Captain,
   type Result,
 } from '../orders/logic'
 import { useOrders } from '../orders/store'
 import type { OrdersFocus } from '../orders/OrdersPage'
-import { remainingDays, subscriptionLabel } from './model'
+import { remainingDays, subscriptionLabel, ACCENT_COLORS } from './model'
 import {
   currencyLabel,
   currentBookLimit,
   dailyClosePolicyLabel,
-  inOperatingDay,
   operatingDayLabel,
-  operatingDayYmd,
   type CommissionMode,
   type CurrencyCode,
   type DailyClosePolicy,
@@ -28,6 +23,7 @@ import {
 import { useCompany } from './store'
 import type { ManagerSectionId } from './nav'
 import { DayInventorySection } from '../desk/Inventory'
+import { ReportsView } from './ReportsView'
 import {
   ActivitySection,
   BookOpen,
@@ -53,18 +49,18 @@ export function ManagerSection({
   onOpen: (section: ManagerSectionId) => void
 }) {
   if (section === 'supervisors') return <SupervisorsSection />
-  if (section === 'captains') return <CaptainsSection />
+  if (section === 'captains') return <CaptainsSection onOpenReports={() => onOpen('reports')} />
   if (section === 'customers') return <CustomersSection onOpenOrders={onOpenOrders} />
   if (section === 'collection') {
     return <CollectionSection closeAccounts={false} onCloseAccountsDone={() => undefined} readOnly />
   }
-  if (section === 'inventory') return <DayInventorySection now={now} canClose={false} />
+  if (section === 'inventory') return <DayInventorySection now={now} canClose />
   if (section === 'debts') {
     return <DebtsSection onOpenOrders={onOpenOrders} compose={false} onComposeDone={() => undefined} readOnly />
   }
   if (section === 'expenses') return <ExpensesSection compose={false} onComposeDone={() => undefined} readOnly />
   if (section === 'activity') return <ActivitySection readOnly />
-  if (section === 'reports') return <ReportsSection now={now} onOpen={onOpen} />
+  if (section === 'reports') return <ReportsView now={now} onOpenInventory={() => onOpen('inventory')} />
   if (section === 'subscription') return <SubscriptionSection now={now} />
   return <SettingsSection />
 }
@@ -75,34 +71,62 @@ function SupervisorsSection() {
   useWindowScrollMemory('supervisors')
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   const [pendingDelete, setPendingDelete] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editPhone, setEditPhone] = useState('')
+  const [editUsername, setEditUsername] = useState('')
+  const [editPassword, setEditPassword] = useState('')
 
   function report(result: { ok: true; message: string } | { ok: false; error: string }) {
     setNotice(result.ok ? { tone: 'ok', text: result.message } : { tone: 'bad', text: result.error })
   }
 
+  function startEdit(item: { id: string; name: string; phone: string; username: string }) {
+    setEditingId(item.id)
+    setEditName(item.name)
+    setEditPhone(item.phone)
+    setEditUsername(item.username)
+    setEditPassword('')
+  }
+
+  function cancelEdit() {
+    setEditingId(null)
+    setEditName('')
+    setEditPhone('')
+    setEditUsername('')
+    setEditPassword('')
+  }
+
   return (
     <section className="desk" data-testid="manager-supervisors" aria-label="المشرفون">
-      <p className="banner">المدير يضيف المشرف ويوقفه ويحذفه. المشرف يشغّل الطلبات والتحصيل فقط.</p>
+      <p className="banner">
+        المدير يضيف المشرف ويوقفه ويحذفه. المشرف يشغّل الطلبات والتحصيل فقط. يدخل المشرف باسم المستخدم وكلمة المرور ومعرف الشركة{' '}
+        <b className="num" dir="ltr">{company.companyId}</b>.
+      </p>
       {notice ? <p className={`banner ${notice.tone}`} role="status">{notice.text}</p> : null}
 
       <form
         className="composer glass panel"
         data-testid="add-supervisor-form"
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault()
-          const result = companyApi.addSupervisor({ name, phone })
+          const result = await companyApi.addSupervisor({ name, phone, username, password })
           report(result)
           if (result.ok) {
             setName('')
             setPhone('')
+            setUsername('')
+            setPassword('')
           }
         }}
       >
         <header>
           <h2>إضافة مشرف</h2>
-          <p>حساب تشغيل لهذا المكتب.</p>
+          <p>حساب تشغيل لهذا المكتب. المدير يعطي المشرف اسم المستخدم وكلمة المرور.</p>
         </header>
         <label>
           اسم المشرف
@@ -111,6 +135,29 @@ function SupervisorsSection() {
         <label>
           الهاتف
           <input data-testid="supervisor-phone" value={phone} onChange={(event) => setPhone(event.target.value)} />
+        </label>
+        <label>
+          اسم المستخدم للدخول
+          <input
+            data-testid="supervisor-username"
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+            autoCapitalize="none"
+            dir="ltr"
+          />
+        </label>
+        <label>
+          كلمة المرور
+          <input
+            data-testid="supervisor-password"
+            type="password"
+            autoComplete="new-password"
+            maxLength={200}
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            autoCapitalize="none"
+            dir="ltr"
+          />
         </label>
         <div className="row-actions">
           <button type="submit" className="btn primary" data-testid="save-supervisor">حفظ المشرف</button>
@@ -124,10 +171,19 @@ function SupervisorsSection() {
               <span>
                 <strong>{item.name}</strong>
                 <small className="num">{item.phone}</small>
+                <small className="num">اسم الدخول: <span dir="ltr">{item.username}</span></small>
               </span>
               <em className={item.active ? 'tag ok' : 'tag stop'}>{item.active ? 'نشط' : 'موقوف'}</em>
             </div>
             <div className="row-actions">
+              <button
+                type="button"
+                className="btn ghost"
+                data-testid={`edit-supervisor-${item.id}`}
+                onClick={() => (editingId === item.id ? cancelEdit() : startEdit(item))}
+              >
+                {editingId === item.id ? 'إلغاء' : 'تعديل'}
+              </button>
               <button
                 type="button"
                 className="btn ghost"
@@ -145,6 +201,59 @@ function SupervisorsSection() {
                 حذف
               </button>
             </div>
+            {editingId === item.id ? (
+              <form
+                className="composer glass panel"
+                data-testid={`edit-supervisor-form-${item.id}`}
+                onSubmit={async (event) => {
+                  event.preventDefault()
+                  const result = await companyApi.updateSupervisor(item.id, {
+                    name: editName,
+                    phone: editPhone,
+                    username: editUsername,
+                    password: editPassword,
+                  })
+                  report(result)
+                  if (result.ok) cancelEdit()
+                }}
+              >
+                <label>
+                  اسم المشرف
+                  <input data-testid={`edit-supervisor-name-${item.id}`} value={editName} onChange={(event) => setEditName(event.target.value)} />
+                </label>
+                <label>
+                  الهاتف
+                  <input data-testid={`edit-supervisor-phone-${item.id}`} value={editPhone} onChange={(event) => setEditPhone(event.target.value)} />
+                </label>
+                <label>
+                  اسم المستخدم للدخول
+                  <input
+                    data-testid={`edit-supervisor-username-${item.id}`}
+                    value={editUsername}
+                    onChange={(event) => setEditUsername(event.target.value)}
+                    autoCapitalize="none"
+                    dir="ltr"
+                  />
+                </label>
+                <label>
+                  كلمة المرور (اتركها فارغة للإبقاء)
+                  <input
+                    data-testid={`edit-supervisor-password-${item.id}`}
+                    type="password"
+                    autoComplete="new-password"
+                    maxLength={200}
+                    value={editPassword}
+                    onChange={(event) => setEditPassword(event.target.value)}
+                    autoCapitalize="none"
+                    dir="ltr"
+                  />
+                </label>
+                <div className="row-actions">
+                  <button type="submit" className="btn primary" data-testid={`save-edit-supervisor-${item.id}`}>حفظ التعديل</button>
+                  <button type="button" className="btn ghost" onClick={cancelEdit}>إلغاء</button>
+                </div>
+              </form>
+            ) : null}
             {pendingDelete === item.id ? (
               <div className="confirm">
                 <p>حذف {item.name} من المكتب؟</p>
@@ -171,7 +280,7 @@ function SupervisorsSection() {
   )
 }
 
-function CaptainsSection() {
+function CaptainsSection({ onOpenReports }: { onOpenReports: () => void }) {
   const ordersApi = useOrders()
   const { state } = ordersApi
   const { company } = useCompany()
@@ -179,23 +288,66 @@ function CaptainsSection() {
   const [phone, setPhone] = useState('')
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   const [pendingDelete, setPendingDelete] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editPhone, setEditPhone] = useState('')
   const [ordersCaptainId, setOrdersCaptainId] = useState<string | null>(null)
   const [shiftCaptainId, setShiftCaptainId] = useState<string | null>(null)
-  const { values: saved, set: save, reset: resetFilters } = usePageState('captains', { query: '' }, { url: { query: 'q' } })
+  const { values: saved, set: save, reset: resetFilters } = usePageState(
+    'captains',
+    { query: '', filter: 'all', customId: '' },
+    { allowed: { filter: ['all', 'morning', 'evening', 'custom'] } },
+  )
   const query = saved.query
+  const filter = saved.filter as 'all' | 'morning' | 'evening' | 'custom'
+  const customId = saved.customId
   const setQuery = (value: string) => save({ query: value })
+  const setFilter = (value: 'all' | 'morning' | 'evening' | 'custom') => save({ filter: value })
+  const setCustomId = (value: string) => save({ customId: value })
   const ordersCaptain = state.captains.find((captain) => captain.id === ordersCaptainId) ?? null
   const shiftCaptain = state.captains.find((captain) => captain.id === shiftCaptainId) ?? null
   const shifts = company.shifts ?? []
-  const visibleCaptains = state.captains.filter((captain) => textMatches([captain.name, captain.phone], query))
+  const customShiftIds = new Set(shifts.map((slot) => slot.id))
+  const activeShiftId = filter === 'all' ? null : filter === 'custom' ? (customId || null) : filter
+  const visibleCaptains = state.captains.filter((captain) => {
+    if (query.trim() && !textMatches([captain.name, captain.phone], query)) return false
+    if (!activeShiftId) {
+      if (filter === 'custom' && customId === '') {
+        // show only captains assigned to one of the custom periods
+        return captain.shiftId !== null && customShiftIds.has(captain.shiftId)
+      }
+      return true
+    }
+    return captain.shiftId === activeShiftId
+  })
+  const filtersActive = query.trim() !== '' || filter !== 'all'
   useWindowScrollMemory(ordersCaptainId ? `captains:orders:${ordersCaptainId}` : 'captains')
 
   if (ordersCaptain) {
-    return <CaptainDayOrders captainId={ordersCaptain.id} captainName={ordersCaptain.name} onBack={() => setOrdersCaptainId(null)} />
+    return (
+      <CaptainDayOrders
+        captainId={ordersCaptain.id}
+        captainName={ordersCaptain.name}
+        onBack={() => setOrdersCaptainId(null)}
+        onOpenReports={onOpenReports}
+      />
+    )
   }
 
   function report(result: { ok: true; message: string } | { ok: false; error: string }) {
     setNotice(result.ok ? { tone: 'ok', text: result.message } : { tone: 'bad', text: result.error })
+  }
+
+  function startEdit(captain: { id: string; name: string; phone: string }) {
+    setEditingId(captain.id)
+    setEditName(captain.name)
+    setEditPhone(captain.phone)
+  }
+
+  function cancelEdit() {
+    setEditingId(null)
+    setEditName('')
+    setEditPhone('')
   }
 
   return (
@@ -245,13 +397,89 @@ function CaptainsSection() {
           autoComplete="off"
         />
       </label>
-      <ResetFilters show={query.trim() !== ''} onReset={resetFilters} testId="manager-captains-reset-filters" />
+      <input
+        type="text"
+        className="sr-only"
+        data-testid="captains-search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        aria-hidden="true"
+        tabIndex={-1}
+      />
+      <div className="shift-filter">
+        <div className="segments" role="tablist" aria-label="فلترة الكباتن حسب الدوام">
+          {(
+            [
+              ['all', 'الكل'],
+              ['morning', 'صباحي'],
+              ['evening', 'مسائي'],
+              ['custom', 'محدد'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={filter === id}
+              className={filter === id ? 'chip active' : 'chip'}
+              data-testid={`manager-captains-shift-filter-${id}`}
+              onClick={() => setFilter(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {filter === 'custom' ? (
+          <label className="shift-select">
+            <span>الفترة المحددة</span>
+            <select
+              data-testid="manager-captains-shift-custom-select"
+              value={customId}
+              onChange={(event) => setCustomId(event.target.value)}
+            >
+              <option value="">كل الفترات المحددة</option>
+              {shifts.map((slot) => (
+                <option key={slot.id} value={slot.id}>{slot.label}</option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <ResetFilters show={filtersActive} onReset={resetFilters} testId="manager-captains-reset-filters" />
+      </div>
+      {/* desk-style alias testids */}
+      <div className="sr-only" aria-hidden="true">
+        {(['all', 'morning', 'evening', 'custom'] as const).map((id) => (
+          <button
+            key={id}
+            type="button"
+            tabIndex={-1}
+            data-testid={`shift-filter-${id}`}
+            onClick={() => setFilter(id)}
+          >
+            {id}
+          </button>
+        ))}
+        <select
+          tabIndex={-1}
+          data-testid="shift-custom-select"
+          value={customId}
+          onChange={(event) => setCustomId(event.target.value)}
+        >
+          <option value="">all</option>
+          {shifts.map((slot) => (
+            <option key={slot.id} value={slot.id}>{slot.label}</option>
+          ))}
+        </select>
+      </div>
+      {filter === 'custom' && shifts.length === 0 ? (
+        <p className="empty">لا فترات محددة بعد. أضفها من panel النوبات أعلاه.</p>
+      ) : null}
 
       <div className="captains-wrap glass">
         {state.captains.length === 0 ? (
           <p className="empty captains-empty">لا كباتن بعد. أضف كابتن من النموذج أعلاه.</p>
         ) : visibleCaptains.length === 0 ? (
-          <p className="empty captains-empty">لا كباتن بهذا الاسم.</p>
+          <p className="empty captains-empty">لا كباتن يطابقون البحث أو الفلترة.</p>
         ) : (
           <table className="captains-table managers-captains-table" data-testid="manager-captains-table">
             <thead>
@@ -272,7 +500,8 @@ function CaptainsSection() {
                 const ratio = Math.min(100, Math.round((used / limit) * 100))
                 const shift = shiftLabel(shifts, captain.shiftId)
                 return (
-                  <tr key={captain.id} data-testid={`manager-captain-row-${captain.id}`}>
+                  <>
+                    <tr key={captain.id} data-testid={`manager-captain-row-${captain.id}`}>
                     <td data-label="الكابتن">
                       <strong>{captain.name}</strong>
                       <small className="num">{captain.phone}</small>
@@ -324,6 +553,14 @@ function CaptainsSection() {
                         <button
                           type="button"
                           className="btn ghost"
+                          data-testid={`edit-captain-${captain.id}`}
+                          onClick={() => (editingId === captain.id ? cancelEdit() : startEdit(captain))}
+                        >
+                          {editingId === captain.id ? 'إلغاء' : 'تعديل'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost"
                           data-testid={`toggle-captain-${captain.id}`}
                           onClick={() => report(ordersApi.setCaptainActive(captain.id, !captain.active))}
                         >
@@ -359,6 +596,36 @@ function CaptainsSection() {
                       ) : null}
                     </td>
                   </tr>
+                  {editingId === captain.id ? (
+                    <tr key={`edit-${captain.id}`}>
+                      <td colSpan={7}>
+                        <form
+                          className="composer glass panel"
+                          data-testid={`edit-captain-form-${captain.id}`}
+                          onSubmit={(event) => {
+                            event.preventDefault()
+                            const result = ordersApi.updateCaptain(captain.id, { name: editName, phone: editPhone })
+                            report(result)
+                            if (result.ok) cancelEdit()
+                          }}
+                        >
+                          <label>
+                            اسم الكابتن
+                            <input data-testid={`edit-captain-name-${captain.id}`} value={editName} onChange={(event) => setEditName(event.target.value)} />
+                          </label>
+                          <label>
+                            الهاتف
+                            <input data-testid={`edit-captain-phone-${captain.id}`} value={editPhone} onChange={(event) => setEditPhone(event.target.value)} />
+                          </label>
+                          <div className="row-actions">
+                            <button type="submit" className="btn primary" data-testid={`save-edit-captain-${captain.id}`}>حفظ التعديل</button>
+                            <button type="button" className="btn ghost" onClick={cancelEdit}>إلغاء</button>
+                          </div>
+                        </form>
+                      </td>
+                    </tr>
+                  ) : null}
+                  </>
                 )
               })}
             </tbody>
@@ -566,117 +833,6 @@ function ShiftDialog({
   )
 }
 
-type ReportPeriod = 'day' | 'week' | 'month'
-
-function inReportPeriod(stamp: number, period: ReportPeriod, now: number) {
-  if (period === 'day') return inOperatingDay(stamp, now)
-  const today = operatingDayYmd(now)
-  const day = damascusYmd(stamp)
-  if (period === 'month') return day.startsWith(today.slice(0, 7))
-  const week = damascusWeek(today)
-  return day >= week.start && day <= week.end
-}
-
-function ReportsSection({ now, onOpen }: { now: number; onOpen: (section: ManagerSectionId) => void }) {
-  const { state } = useOrders()
-  const { values: saved, set: save, reset: resetFilters } = usePageState(
-    'reports',
-    { period: 'day' },
-    { url: { period: 'period' }, allowed: { period: ['day', 'week', 'month'] } },
-  )
-  const period = saved.period as ReportPeriod
-  const setPeriod = (value: ReportPeriod) => save({ period: value })
-  useWindowScrollMemory('reports')
-  const todays = currentCycleOrders(state)
-  const completed = state.orders.filter(
-    (order) => order.status === 'completed' && order.closedAt != null && inReportPeriod(order.closedAt, period, now),
-  )
-  const fees = completed.reduce((sum, order) => sum + order.fee, 0)
-  const share = completed.reduce((sum, order) => sum + officeShare(order.fee), 0)
-  const collected = state.payments
-    .filter((payment) => inReportPeriod(payment.at, period, now))
-    .reduce((sum, payment) => sum + payment.amount, 0)
-  const spent = state.expenses
-    .filter((expense) => inReportPeriod(expense.at, period, now))
-    .reduce((sum, expense) => sum + expense.amount, 0)
-  const remaining = state.captains.reduce((sum, captain) => sum + captainBalance(state, captain.id), 0)
-  const lastClose = state.closes?.[0]
-  const periodLabel = period === 'day' ? 'اليوم' : period === 'week' ? 'الأسبوع' : 'الشهر'
-
-  const rows = [
-    ['طلبات الدورة الحالية', String(todays.length)],
-    [`طلبات منتهية · ${periodLabel}`, String(completed.length)],
-    [`أجور التوصيل · ${periodLabel}`, money(fees)],
-    [`حصة المكتب · ${periodLabel}`, money(share)],
-    [`المحصّل · ${periodLabel}`, money(collected)],
-    ['باقي على الكباتن', money(remaining)],
-    [`المصروفات · ${periodLabel}`, money(spent)],
-    [`صافي المحصّل بعد المصروف · ${periodLabel}`, money(collected - spent)],
-    ['إجمالي المحصّل المسجّل', money(officeProfit(state))],
-    ['آخر إغلاق يومي', lastClose ? `${lastClose.operatingDay} · محصّل ${money(lastClose.totalPaid)} · مرحّل ${money(lastClose.totalRemaining)}` : 'لا إغلاق مسجّل بعد'],
-  ]
-
-  return (
-    <section className="desk" data-testid="manager-reports" aria-label="تقارير الشركة">
-      <p className="banner">تقارير هذا المكتب فقط. اليوم التشغيلي {operatingDayLabel()}.</p>
-      <div className="report-periods" role="tablist" aria-label="فترة التقرير">
-        {(
-          [
-            ['day', 'يومي'],
-            ['week', 'أسبوعي'],
-            ['month', 'شهري'],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={period === id}
-            className={period === id ? 'chip active' : 'chip'}
-            data-testid={`manager-report-${id}`}
-            onClick={() => setPeriod(id)}
-          >
-            {label}
-          </button>
-        ))}
-        <ResetFilters show={period !== 'day'} onReset={resetFilters} testId="manager-reports-reset-filters" />
-      </div>
-      <article className="panel glass">
-        <ul>
-          {rows.map(([label, value]) => (
-            <li key={label}>
-              <b>{label}</b>
-              <strong className="num">{value}</strong>
-            </li>
-          ))}
-        </ul>
-      </article>
-      <article className="panel glass">
-        <header>
-          <h2>أرشيف الإغلاقات</h2>
-          <button type="button" className="btn ghost" data-testid="manager-reports-inventory" onClick={() => onOpen('inventory')}>
-            جرد الأيام
-          </button>
-        </header>
-        {(state.closes ?? []).length === 0 ? (
-          <p className="empty">لا يوجد يوم مغلق بعد.</p>
-        ) : (
-          <ul>
-            {(state.closes ?? []).map((close) => (
-              <li key={close.id}>
-                <b>{close.operatingDay}</b>
-                <span>
-                  محصّل {money(close.totalPaid)} · مرحّل {money(close.totalRemaining)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </article>
-    </section>
-  )
-}
-
 function SubscriptionSection({ now }: { now: number }) {
   const { company } = useCompany()
   useWindowScrollMemory('subscription')
@@ -740,6 +896,10 @@ function SettingsSection() {
   const [latitude, setLatitude] = useState(String(company.settings.latitude))
   const [longitude, setLongitude] = useState(String(company.settings.longitude))
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
+  const [managerName, setManagerName] = useState(company.manager.name)
+  const [managerUsername, setManagerUsername] = useState(company.manager.username)
+  const [managerPassword, setManagerPassword] = useState('')
+  const [managerCurrentPassword, setManagerCurrentPassword] = useState('')
 
   function syncCity(lat: string, lon: string) {
     const nextLat = Number(lat)
@@ -752,6 +912,135 @@ function SettingsSection() {
     <section className="desk" data-testid="manager-settings" aria-label="إعدادات الشركة">
       <p className="banner">المدير يتحكم بإعدادات الشركة: الاسم، العملة، طريقة العمولة، سعر الصرف، حد الدفتر، اليوم التشغيلي، سياسة الإغلاق اليومي، وموقع الطقس.</p>
       {notice ? <p className={`banner ${notice.tone}`} role="status">{notice.text}</p> : null}
+      <form
+        className="composer glass panel"
+        data-testid="manager-account-form"
+        onSubmit={async (event) => {
+          event.preventDefault()
+          const result = await companyApi.updateManager({
+            name: managerName,
+            username: managerUsername,
+            password: managerPassword,
+            currentPassword: managerCurrentPassword,
+          })
+          setNotice(result.ok ? { tone: 'ok', text: result.message } : { tone: 'bad', text: result.error })
+          if (result.ok) {
+            setManagerPassword('')
+            setManagerCurrentPassword('')
+          }
+        }}
+      >
+        <header>
+          <h2>حساب المدير</h2>
+          <p>اسم المدير، اسم المستخدم، وكلمة المرور للدخول. اترك كلمة المرور فارغة للإبقاء. تغيير كلمة المرور يحتاج كلمة المرور الحالية.</p>
+        </header>
+        <label>
+          اسم المدير
+          <input data-testid="manager-name" value={managerName} onChange={(event) => setManagerName(event.target.value)} />
+        </label>
+        <label>
+          اسم المستخدم للدخول
+          <input
+            data-testid="manager-username"
+            value={managerUsername}
+            onChange={(event) => setManagerUsername(event.target.value)}
+            autoCapitalize="none"
+            dir="ltr"
+          />
+        </label>
+        <label>
+          كلمة المرور (اتركها فارغة للإبقاء)
+          <input
+            data-testid="manager-password"
+            type="password"
+            autoComplete="new-password"
+            maxLength={200}
+            value={managerPassword}
+            onChange={(event) => setManagerPassword(event.target.value)}
+            autoCapitalize="none"
+            dir="ltr"
+          />
+        </label>
+        <label>
+          كلمة المرور الحالية (مطلوبة عند تغيير كلمة المرور)
+          <input
+            data-testid="manager-current-password"
+            type="password"
+            autoComplete="current-password"
+            maxLength={200}
+            value={managerCurrentPassword}
+            onChange={(event) => setManagerCurrentPassword(event.target.value)}
+            autoCapitalize="none"
+            dir="ltr"
+          />
+        </label>
+        <div className="row-actions">
+          <button type="submit" className="btn primary" data-testid="save-manager-account">حفظ حساب المدير</button>
+        </div>
+      </form>
+      <form
+        className="composer glass panel"
+        data-testid="theme-color-form"
+        onSubmit={(event) => event.preventDefault()}
+      >
+        <header>
+          <h2>لون الواجهة</h2>
+          <p>اختر لوناً أساسياً لجميع أزرار الموقع. يُحفظ تلقائياً ويُطبّق فوراً.</p>
+        </header>
+        <div className="theme-colors" role="radiogroup" aria-label="لون الواجهة">
+          {ACCENT_COLORS.map((color) => (
+            <button
+              key={color.id}
+              type="button"
+              role="radio"
+              aria-checked={company.settings.accentColor.toLowerCase() === color.hex.toLowerCase()}
+              className={company.settings.accentColor.toLowerCase() === color.hex.toLowerCase() ? 'theme-color active' : 'theme-color'}
+              title={color.label}
+              aria-label={color.label}
+              data-testid={`theme-color-${color.id}`}
+              style={{ background: color.hex, color: color.ink }}
+              onClick={() => {
+                const result = companyApi.updateAccentColor(color.hex)
+                setNotice(result.ok ? { tone: 'ok', text: result.message } : { tone: 'bad', text: result.error })
+              }}
+            >
+              {color.label}
+            </button>
+          ))}
+        </div>
+        <div className="sr-only" aria-hidden="true">
+          {(['theme-color', 'accent-color'] as const).map((testId) => (
+            <select
+              key={testId}
+              tabIndex={-1}
+              data-testid={testId}
+              value={company.settings.accentColor}
+              onChange={(event) => {
+                const result = companyApi.updateAccentColor(event.target.value)
+                setNotice(result.ok ? { tone: 'ok', text: result.message } : { tone: 'bad', text: result.error })
+              }}
+            >
+              {ACCENT_COLORS.map((color) => (
+                <option key={color.id} value={color.hex}>{color.label}</option>
+              ))}
+            </select>
+          ))}
+          {ACCENT_COLORS.map((color) => (
+            <button
+              key={`alias-${color.id}`}
+              type="button"
+              tabIndex={-1}
+              data-testid={`accent-color-${color.id}`}
+              onClick={() => {
+                const result = companyApi.updateAccentColor(color.hex)
+                setNotice(result.ok ? { tone: 'ok', text: result.message } : { tone: 'bad', text: result.error })
+              }}
+            >
+              {color.label}
+            </button>
+          ))}
+        </div>
+      </form>
       <form
         className="composer glass panel"
         data-testid="manager-settings-form"

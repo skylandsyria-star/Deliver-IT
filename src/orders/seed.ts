@@ -5,8 +5,28 @@ import { IMPORTED_CUSTOMERS } from './imported-customers.ts'
 
 const minute = 60
 
-function order(partial: Order): Order {
-  return partial
+type SeedOrder = Omit<Order, 'items'> & { items?: string }
+
+function order(partial: SeedOrder): Order {
+  return { items: '', ...partial }
+}
+
+// حالة فارغة لشركة جديدة: لا طلبات ولا كباتن ولا بيانات نموذجية.
+export function createEmptyState(branch = 'المكتب الرئيسي'): OfficeState {
+  return {
+    version: 8,
+    nextNumber: 1,
+    captains: [],
+    orders: [],
+    customers: [],
+    customerCategories: [],
+    payments: [],
+    debts: [],
+    expenses: [],
+    activity: [],
+    settings: { branch },
+    ...EMPTY_CYCLE,
+  }
 }
 
 export function createSeed(now = Date.now()): OfficeState {
@@ -19,6 +39,7 @@ export function createSeed(now = Date.now()): OfficeState {
       phone: '0933101038',
       pickup: 'كورنيش',
       dropoff: 'دوير الشيخ سعد',
+      items: 'دواء من الصيدلية وخبز',
       fee: 15000,
       status: 'waiting',
       captainId: null,
@@ -121,6 +142,7 @@ export function createSeed(now = Date.now()): OfficeState {
       phone: '0933101044',
       pickup: 'دوير الشيخ سعد',
       dropoff: 'كراج جديد',
+      items: 'قطع غيار من محل الكراج',
       fee: 25000,
       status: 'waiting',
       captainId: null,

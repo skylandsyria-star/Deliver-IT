@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react'
 import { useCompany } from '../company/store'
-import { PERSIST_PREFIX, URL_STATE_PARAMS } from './persist'
+import { PERSIST_PREFIX, URL_STATE_PARAMS, removeUrlParams } from './persist'
 
 type Values = Record<string, string>
 
@@ -91,6 +91,7 @@ export function usePageState<T extends Values>(page: string, defaults: T, option
       // التخزين المؤقت ممتلئ أو غير متاح. نكمل بالحالة في الذاكرة.
     }
     if (options?.url) writeUrl(page, options.url, values, defaults)
+    else removeUrlParams(URL_STATE_PARAMS)
   })
 
   const urlParams = Object.values(options?.url ?? {}).filter((param): param is string => Boolean(param)).join('|')

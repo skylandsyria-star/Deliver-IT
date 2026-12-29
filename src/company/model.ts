@@ -9,7 +9,13 @@ export type SupervisorAccount = {
   id: string
   name: string
   phone: string
+  username: string
   active: boolean
+}
+
+export type ManagerAccount = {
+  name: string
+  username: string
 }
 
 export type CompanySettings = {
@@ -25,6 +31,30 @@ export type CompanySettings = {
   city: string
   latitude: number
   longitude: number
+  accentColor: string
+}
+
+export type AccentColor = {
+  id: string
+  label: string
+  hex: string
+  rgb: string
+  ink: string
+}
+
+export const ACCENT_COLORS: AccentColor[] = [
+  { id: 'red', label: 'أحمر', hex: '#ef4444', rgb: '239, 68, 68', ink: '#ffffff' },
+  { id: 'orange', label: 'برتقالي', hex: '#f97316', rgb: '249, 115, 22', ink: '#ffffff' },
+  { id: 'yellow', label: 'أصفر', hex: '#f5b942', rgb: '245, 185, 66', ink: '#1a1306' },
+  { id: 'green', label: 'أخضر', hex: '#22c55e', rgb: '34, 197, 94', ink: '#ffffff' },
+  { id: 'blue', label: 'أزرق', hex: '#3b82f6', rgb: '59, 130, 246', ink: '#ffffff' },
+  { id: 'indigo', label: 'نيلي', hex: '#6366f1', rgb: '99, 102, 241', ink: '#ffffff' },
+  { id: 'violet', label: 'بنفسجي', hex: '#a855f7', rgb: '168, 85, 247', ink: '#ffffff' },
+]
+
+export function accentTokens(hex: string): AccentColor {
+  const found = ACCENT_COLORS.find((color) => color.hex.toLowerCase() === String(hex).trim().toLowerCase())
+  return found ?? ACCENT_COLORS.find((color) => color.id === 'yellow')!
 }
 
 export type CompanySettingsDraft = {
@@ -46,8 +76,10 @@ export type CompanySettingsDraft = {
 
 export type CompanyAccount = {
   version: 2
+  companyId: string
   name: string
   office: string
+  manager: ManagerAccount
   settings: CompanySettings
   subscription: {
     plan: string
@@ -90,14 +122,17 @@ export const DEFAULT_SETTINGS: CompanySettings = {
   city: 'طرطوس',
   latitude: 34.889,
   longitude: 35.886,
+  accentColor: '#f5b942',
 }
 
 export function createCompanySeed(now = Date.now()): CompanyAccount {
   const day = 24 * 60 * 60 * 1000
   return {
     version: 2,
+    companyId: 'TARTOUS',
     name: 'شركة النموذج',
     office: 'مكتب طرطوس',
+    manager: { name: 'مدير الشركة', username: 'manager' },
     settings: { ...DEFAULT_SETTINGS },
     subscription: {
       plan: 'باقة المكتب الواحد',
@@ -106,8 +141,8 @@ export function createCompanySeed(now = Date.now()): CompanyAccount {
       endsAt: now + 40 * day,
     },
     supervisors: [
-      { id: 'desk-1', name: 'مشرف المكتب', phone: '0933500001', active: true },
-      { id: 'desk-2', name: 'مشرف المساء', phone: '0933500002', active: true },
+      { id: 'desk-1', name: 'مشرف المكتب', phone: '0933500001', username: 'supervisor1', active: true },
+      { id: 'desk-2', name: 'مشرف المساء', phone: '0933500002', username: 'supervisor2', active: true },
     ],
     shifts: [],
   }
@@ -204,25 +239,40 @@ export function tryUpdateCompany(company: CompanyAccount, draft: CompanySettings
         city,
         latitude,
         longitude,
+        accentColor: company.settings.accentColor,
       },
     },
   }
 }
 
-export function tryAddSupervisor(company: CompanyAccount, draft: { name: string; phone: string }, now: number): CompanyResult {
+export function tryAddSupervisor(
+  company: CompanyAccount,
+  draft: { name: string; phone: string; username: string; password: string },
+  now: number,
+): CompanyResult {
   const name = clean(draft.name)
   const phone = clean(draft.phone).replace(/\s/g, '')
+  const username = clean(draft.username)
+  const password = draft.password
   if (name.length < 2) return { ok: false, error: 'اكتب اسم المشرف.' }
   if (!phoneOk(phone)) return { ok: false, error: 'رقم الهاتف يجب أن يبدأ بـ 09 ويتكوّن من 10 أرقام.' }
   if (company.supervisors.some((item) => item.phone === phone)) {
     return { ok: false, error: 'هذا الرقم مسجّل لمشرف آخر.' }
   }
+  if (!/^[a-zA-Z0-9._-]{3,30}$/.test(username)) {
+    return { ok: false, error: 'اسم المستخدم 3 أحرف على الأقل: أحرف إنكليزية وأرقام ونقطة أو شرطة.' }
+  }
+  if (password.length < 6) return { ok: false, error: 'كلمة المرور 6 أحرف على الأقل.' }
+  const taken =
+    company.manager.username.toLowerCase() === username.toLowerCase() ||
+    company.supervisors.some((item) => item.username.toLowerCase() === username.toLowerCase())
+  if (taken) return { ok: false, error: 'اسم المستخدم محجوز. اختر اسماً آخر.' }
   return {
     ok: true,
-    message: `أُضيف المشرف ${name}.`,
+    message: `أُضيف المشرف ${name}. اسم الدخول: ${username}، ومعرف الشركة: ${company.companyId}.`,
     company: {
       ...company,
-      supervisors: [...company.supervisors, { id: `desk-${now}`, name, phone, active: true }],
+      supervisors: [...company.supervisors, { id: `desk-${now}`, name, phone, username, active: true }],
     },
   }
 }
@@ -279,5 +329,78 @@ export function tryDeleteSupervisor(company: CompanyAccount, id: string): Compan
     ok: true,
     message: `حُذف المشرف ${supervisor.name}.`,
     company: { ...company, supervisors: company.supervisors.filter((item) => item.id !== id) },
+  }
+}
+
+export function tryUpdateManager(
+  company: CompanyAccount,
+  draft: { name: string; username: string; password: string },
+): CompanyResult {
+  const name = clean(draft.name)
+  const username = clean(draft.username)
+  const password = draft.password
+  if (name.length < 2) return { ok: false, error: 'اكتب اسم المدير.' }
+  if (!/^[a-zA-Z0-9._-]{3,30}$/.test(username)) {
+    return { ok: false, error: 'اسم المستخدم 3 أحرف على الأقل: أحرف إنكليزية وأرقام ونقطة أو شرطة.' }
+  }
+  const taken = company.supervisors.some((item) => item.username.toLowerCase() === username.toLowerCase())
+  if (taken) return { ok: false, error: 'اسم المستخدم محجوز لمشرف. اختر اسماً آخر.' }
+  if (password.trim() && password.length < 6) return { ok: false, error: 'كلمة المرور 6 أحرف على الأقل.' }
+  return {
+    ok: true,
+    message: `حُدّث حساب المدير ${name}.`,
+    company: {
+      ...company,
+      manager: { name, username },
+    },
+  }
+}
+
+export function tryUpdateAccentColor(company: CompanyAccount, color: string): CompanyResult {
+  const tokens = accentTokens(color)
+  if (!tokens) return { ok: false, error: 'لون غير مدعوم.' }
+  return {
+    ok: true,
+    message: `حُدّث لون الواجهة إلى ${tokens.label}.`,
+    company: {
+      ...company,
+      settings: { ...company.settings, accentColor: tokens.hex },
+    },
+  }
+}
+
+export function tryUpdateSupervisor(
+  company: CompanyAccount,
+  id: string,
+  draft: { name: string; phone: string; username: string; password: string },
+): CompanyResult {
+  const supervisor = company.supervisors.find((item) => item.id === id)
+  if (!supervisor) return { ok: false, error: 'المشرف غير موجود.' }
+  const name = clean(draft.name)
+  const phone = clean(draft.phone).replace(/\s/g, '')
+  const username = clean(draft.username)
+  const password = draft.password
+  if (name.length < 2) return { ok: false, error: 'اكتب اسم المشرف.' }
+  if (!phoneOk(phone)) return { ok: false, error: 'رقم الهاتف يجب أن يبدأ بـ 09 ويتكوّن من 10 أرقام.' }
+  if (company.supervisors.some((item) => item.id !== id && item.phone === phone)) {
+    return { ok: false, error: 'هذا الرقم مسجّل لمشرف آخر.' }
+  }
+  if (!/^[a-zA-Z0-9._-]{3,30}$/.test(username)) {
+    return { ok: false, error: 'اسم المستخدم 3 أحرف على الأقل: أحرف إنكليزية وأرقام ونقطة أو شرطة.' }
+  }
+  const taken =
+    company.manager.username.toLowerCase() === username.toLowerCase() ||
+    company.supervisors.some((item) => item.id !== id && item.username.toLowerCase() === username.toLowerCase())
+  if (taken) return { ok: false, error: 'اسم المستخدم محجوز. اختر اسماً آخر.' }
+  if (password.trim() && password.length < 6) return { ok: false, error: 'كلمة المرور 6 أحرف على الأقل.' }
+  return {
+    ok: true,
+    message: `حُدّث المشرف ${name}.`,
+    company: {
+      ...company,
+      supervisors: company.supervisors.map((item) =>
+        item.id === id ? { ...item, name, phone, username } : item,
+      ),
+    },
   }
 }

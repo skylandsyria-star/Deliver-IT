@@ -5,6 +5,15 @@ export type ResolvedTheme = 'dark' | 'light'
 
 const THEME_KEY = 'deliverit.theme.v1'
 
+// الوضع التلقائي يتبع ساعة الجهاز: نهاري من 7 الصبح حتى 5 المساء، وليلي في باقي الوقت.
+const LIGHT_START_HOUR = 7
+const LIGHT_END_HOUR = 17
+
+export function clockTheme(now: Date = new Date()): ResolvedTheme {
+  const hour = now.getHours()
+  return hour >= LIGHT_START_HOUR && hour < LIGHT_END_HOUR ? 'light' : 'dark'
+}
+
 type ThemeApi = {
   choice: ThemeChoice
   resolved: ResolvedTheme
@@ -22,30 +31,25 @@ function readChoice(): ThemeChoice {
   }
 }
 
-function systemTheme(): ResolvedTheme {
-  try {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-  } catch {
-    return 'dark'
-  }
-}
-
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [choice, setChoiceState] = useState<ThemeChoice>(readChoice)
-  const [system, setSystem] = useState<ResolvedTheme>(systemTheme)
-  const resolved: ResolvedTheme = choice === 'auto' ? system : choice
+  const [clock, setClock] = useState<ResolvedTheme>(clockTheme)
+  const resolved: ResolvedTheme = choice === 'auto' ? clock : choice
 
   useEffect(() => {
-    let query: MediaQueryList
-    try {
-      query = window.matchMedia('(prefers-color-scheme: dark)')
-    } catch {
-      return
+    const check = () => setClock(clockTheme())
+    check()
+    // نفحص كل 30 ثانية حتى يتبدل الوضع لحاله عند الساعة 7 أو 5.
+    const timer = window.setInterval(check, 30 * 1000)
+    // ونفحص أيضاً عند رجوع التطبيق للواجهة بعد ما كان بالخلفية.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') check()
     }
-    const onChange = (event: MediaQueryListEvent) => setSystem(event.matches ? 'dark' : 'light')
-    setSystem(query.matches ? 'dark' : 'light')
-    query.addEventListener('change', onChange)
-    return () => query.removeEventListener('change', onChange)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [])
 
   useEffect(() => {

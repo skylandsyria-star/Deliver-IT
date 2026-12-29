@@ -131,10 +131,6 @@ export function ManagerDashboard({
 
   return (
     <section className="desk" data-testid="manager-dashboard" aria-label="لوحة الشركة">
-      <p className="banner mid">
-        هذا الحساب لمكتب واحد فقط. لا يمكن فتح مكتب آخر إلا باشتراك جديد من صاحب التطبيق.
-      </p>
-
       <section className="shortcuts" aria-label="تحكم المدير">
         <button type="button" className="chip action" data-testid="manager-add-supervisor" onClick={() => onOpen('supervisors')}>
           إضافة مشرف

@@ -6,15 +6,15 @@
     <meta name="theme-color" content="#070b12" />
     <meta name="color-scheme" content="dark light" />
     <title>DeliverIT — نظام التوصيل الذكي</title>
-    <script>
-      try {
-        var savedTheme = localStorage.getItem('deliverit.theme.v1') || 'auto'
-        var isDark = savedTheme === 'dark' || (savedTheme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches)
-        document.documentElement.dataset.theme = isDark ? 'dark' : 'light'
-        document.documentElement.style.colorScheme = isDark ? 'dark' : 'light'
-      } catch (error) {}
-    </script>
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script src="/theme-init.js"></script>
+    <link rel="icon" href="/icons/favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="icon" href="/brand/mark.png" type="image/png" sizes="any" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="DeliverIT" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   </head>
   <body>
     <div id="root"></div>

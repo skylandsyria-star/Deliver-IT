@@ -1,11 +1,17 @@
 node_modules
 dist
+.pgdata
+*.tsbuildinfo
 .DS_Store
 *.local
 .vite
+test-results
 .env
 .env.*
 !.env.example
 *.log
 coverage
 shots
+backups
+.cloud-attachments
+promo

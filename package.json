@@ -2,11 +2,22 @@
   "name": "deliverit",
   "version": "1.0.0",
   "description": "Smart administrative and operations management application for delivery offices, streamlining dispatch workflows, order tracking, driver coordination, and commission settlements to boost operational efficiency.",
-  "main": "index.js",
+  "main": "server/index.ts",
   "scripts": {
-    "dev": "vite --host 0.0.0.0 --port 5173",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --host 0.0.0.0 --port 4173"
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "server": "node --env-file-if-exists=.env server/index.ts",
+    "start": "node --env-file-if-exists=.env server/index.ts",
+    "db:init": "node scripts/db.mjs init",
+    "db:start": "node scripts/db.mjs start",
+    "db:stop": "node scripts/db.mjs stop",
+    "db:status": "node scripts/db.mjs status",
+    "db:reset": "node scripts/db.mjs reset",
+    "db:backup": "node scripts/db.mjs backup",
+    "db:restore": "node scripts/db.mjs restore",
+    "seed:build": "esbuild server/seed/entry.ts --bundle --platform=node --format=esm --outfile=server/seed/seeders.mjs",
+    "typecheck": "tsc --noEmit && tsc -p server/tsconfig.json --noEmit",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173"
   },
   "repository": {
     "type": "git",
@@ -21,14 +32,20 @@
   "homepage": "https://github.com/skylandsyria-star/Deliver-IT#readme",
   "dependencies": {
     "@fontsource/cairo": "^5.3.1",
+    "express": "^5.3.0",
+    "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "svix": "2.11.2"
   },
   "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
     "vite": "^8.4.4"
   },

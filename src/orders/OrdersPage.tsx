@@ -2,6 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { commissionPolicyLabel, damascusClock, money, waitLabel, waitTone } from '../data'
 import {
   STATUS_LABEL,
+  assignableCaptains,
+  captainActiveCount,
+  captainActiveOrders,
+  captainAvailability,
+  captainOrderSequence,
   elapsedSeconds,
   findCaptain,
   findOrder,
@@ -9,6 +14,7 @@ import {
   matchingOrders,
   officeShare,
   ordersByStatus,
+  textMatches,
   type Order,
   type OrderStatus,
   type Result,
@@ -32,10 +38,7 @@ export function OrdersPage({ now, focus, readOnly = false }: { now: number; focu
   const { values: saved, set: save, reset: resetFilters } = usePageState(
     'orders',
     { tab: 'waiting', query: '', browseAll: '0' },
-    {
-      url: { query: 'q', tab: 'tab', browseAll: 'all' },
-      allowed: { tab: TABS, browseAll: ['0', '1'] },
-    },
+    { allowed: { tab: TABS, browseAll: ['0', '1'] } },
   )
   const tab = saved.tab as OrderStatus
   const query = saved.query
@@ -45,7 +48,6 @@ export function OrdersPage({ now, focus, readOnly = false }: { now: number; focu
   const setBrowseAll = (next: boolean) => save({ browseAll: next ? '1' : '0' })
   const [selected, setSelected] = useState<number | null>(null)
   const [compose, setCompose] = useState(false)
-  const [resetConfirm, setResetConfirm] = useState(false)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   const [seenFocus, setSeenFocus] = useState<OrdersFocus>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -192,35 +194,6 @@ export function OrdersPage({ now, focus, readOnly = false }: { now: number; focu
           إضافة طلب
         </button>
         )}
-        {readOnly ? null : resetConfirm ? (
-          <div className="confirm reset-confirm" data-testid="reset-confirm">
-            <p>ستُمسح الطلبات والدفعات والديون المسجّلة هنا وتعود بيانات النموذج.</p>
-            <div className="row-actions">
-              <button type="button" className="btn ghost" onClick={() => setResetConfirm(false)}>تراجع</button>
-              <button
-                type="button"
-                className="btn danger"
-                data-testid="confirm-reset"
-                onClick={() => {
-                  ordersApi.resetDemo()
-                  setSelected(null)
-                  setCompose(false)
-                  setTab('waiting')
-                  setQuery('')
-                  setBrowseAll(false)
-                  setResetConfirm(false)
-                  setNotice({ tone: 'ok', text: 'عادت بيانات النموذج كما كانت.' })
-                }}
-              >
-                تأكيد الاستعادة
-              </button>
-            </div>
-          </div>
-        ) : (
-          <button type="button" className="chip" data-testid="reset" onClick={() => setResetConfirm(true)}>
-            استعادة بيانات النموذج
-          </button>
-        )}
       </div>
 
       {readOnly ? <p className="banner">المدير يطّلع على الطلبات. التسجيل والإسناد والإنهاء من حساب المشرف.</p> : null}
@@ -248,7 +221,9 @@ export function OrdersPage({ now, focus, readOnly = false }: { now: number; focu
             </p>
           ) : (
             <ul>
-              {rows.map((order) => (
+              {rows.map((order) => {
+                const seq = order.status === 'assigned' ? captainOrderSequence(state, order) : 0
+                return (
                 <li key={order.number} className={order.status === 'cancelled' && !readOnly ? 'order-item with-action' : 'order-item'}>
                   <button
                     type="button"
@@ -263,6 +238,8 @@ export function OrdersPage({ now, focus, readOnly = false }: { now: number; focu
                     <span>
                       <b className="num">#{order.number}</b>
                       <strong>{order.customerName}</strong>
+                      {seq > 0 ? <i className="seq-chip">طلب #{seq}</i> : null}
+                      {order.items ? <i className="items-chip">أغراض: {order.items}</i> : null}
                       <em>
                         من {order.pickup} إلى {order.dropoff}
                       </em>
@@ -284,7 +261,8 @@ export function OrdersPage({ now, focus, readOnly = false }: { now: number; focu
                     </button>
                   ) : null}
                 </li>
-              ))}
+                )
+              })}
             </ul>
           )}
         </div>
@@ -365,10 +343,10 @@ function Composer({
   onSubmit,
   onCancel,
 }: {
-  onSubmit: (draft: { customerName: string; phone: string; pickup: string; dropoff: string; fee: string }) => Result
+  onSubmit: (draft: { customerName: string; phone: string; pickup: string; dropoff: string; items: string; fee: string }) => Result
   onCancel: () => void
 }) {
-  const [draft, setDraft] = useState({ customerName: '', phone: '', pickup: '', dropoff: '', fee: '' })
+  const [draft, setDraft] = useState({ customerName: '', phone: '', pickup: '', dropoff: '', items: '', fee: '' })
   const [error, setError] = useState('')
 
   function update(key: keyof typeof draft, value: string) {
@@ -396,6 +374,17 @@ function Composer({
         الهاتف
         <input data-testid="field-phone" inputMode="numeric" value={draft.phone} onChange={(event) => update('phone', event.target.value)} placeholder="09xxxxxxxx" />
       </label>
+      <section className="items-box">
+        <label htmlFor="order-items">المشتريات / الأغراض</label>
+        <textarea
+          id="order-items"
+          data-testid="field-items"
+          value={draft.items}
+          onChange={(event) => update('items', event.target.value)}
+          placeholder="مثال: دواء من الصيدلية، خبز…"
+        />
+        <p className="fine">اختياري. تظهر للمشرف والكابتن مع الطلب، ولا تدخل في الأجرة.</p>
+      </section>
       <label>
         الاستلام
         <input data-testid="field-pickup" value={draft.pickup} onChange={(event) => update('pickup', event.target.value)} />
@@ -418,58 +407,145 @@ function Composer({
   )
 }
 
+type PickCaptain = {
+  id: string
+  name: string
+  phone: string
+  full: boolean
+  availability: 'waiting' | 'assigned' | 'suspended'
+  activeNumbers: number[]
+}
+
+type PickerTab = 'available' | 'busy' | 'search'
+
+function runningLabel(count: number) {
+  return count === 1 ? 'طلب جارٍ' : `${count} طلبات جارية`
+}
+
 function CaptainPicker({
-  captains,
+  available,
+  busy,
+  all,
   value,
   onChange,
 }: {
-  captains: { id: string; name: string; full: boolean }[]
+  available: PickCaptain[]
+  busy: PickCaptain[]
+  all: PickCaptain[]
   value: string
   onChange: (id: string) => void
 }) {
-  const [open, setOpen] = useState(false)
+  const [tab, setTab] = useState<PickerTab>('available')
   const [query, setQuery] = useState('')
-  const root = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
-  const chosen = captains.find((item) => item.id === value)
   const needle = query.trim()
-  const visible = needle ? captains.filter((item) => item.name.includes(needle)) : captains
+  const results = needle ? all.filter((item) => textMatches([item.name, item.phone], needle)) : []
 
   useEffect(() => {
-    if (!open) {
-      setQuery('')
-      return
-    }
-    search.current?.focus()
-    function close(event: MouseEvent) {
-      if (!root.current?.contains(event.target as Node)) setOpen(false)
-    }
-    function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') setOpen(false)
-    }
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', close)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
+    if (tab === 'search') search.current?.focus()
+  }, [tab])
+
+  function pick(item: PickCaptain) {
+    if (item.availability === 'suspended') return
+    onChange(item.id)
+  }
+
+  function stateLabel(item: PickCaptain) {
+    if (item.availability === 'assigned') return runningLabel(item.activeNumbers.length)
+    if (item.availability === 'suspended') return 'موقوف'
+    return item.full ? 'دفتر ممتلئ' : 'بانتظار'
+  }
 
   return (
-    <div className="captain-picker" ref={root}>
-      <span className="captain-picker-label">إسناد إلى كابتن</span>
-      <button
-        type="button"
-        className="captain-picker-btn"
-        data-testid="captain-select"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-      >
-        <span>{chosen ? chosen.name : 'اختر كابتنًا'}</span>
-      </button>
-      {open ? (
-        <div className="captain-picker-list">
+    <div className="captain-picker">
+      <div className="captain-tabs" role="tablist" aria-label="فئات الكباتن">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'available'}
+          className={tab === 'available' ? 'captain-tab active' : 'captain-tab'}
+          data-testid="captain-tab-available"
+          onClick={() => setTab('available')}
+        >
+          متاحون <b className="num">{available.length}</b>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'busy'}
+          className={tab === 'busy' ? 'captain-tab active' : 'captain-tab'}
+          data-testid="captain-tab-busy"
+          onClick={() => setTab('busy')}
+        >
+          منشغلون <b className="num">{busy.length}</b>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'search'}
+          className={tab === 'search' ? 'captain-tab active' : 'captain-tab'}
+          data-testid="captain-tab-search"
+          onClick={() => setTab('search')}
+        >
+          بحث
+        </button>
+      </div>
+      {tab === 'available' ? (
+        available.length === 0 ? (
+          <p className="captain-list-note">لا كابتن متاح الآن.</p>
+        ) : (
+          <ul role="listbox" aria-label="الكباتن المتاحون" className="captain-options">
+            {available.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={item.id === value}
+                  className={item.id === value ? 'captain-option current' : 'captain-option'}
+                  data-testid={`captain-option-${item.id}`}
+                  onClick={() => pick(item)}
+                >
+                  <strong>{item.name}</strong>
+                  <em className={item.full ? 'full' : 'available'}>{item.full ? 'دفتر ممتلئ' : 'بانتظار'}</em>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : null}
+      {tab === 'busy' ? (
+        busy.length === 0 ? (
+          <p className="captain-list-note">لا كابتن منطلق بطلب.</p>
+        ) : (
+          <>
+            <ul role="listbox" aria-label="الكباتن المنشغلون" className="captain-options">
+              {busy.map((item) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={item.id === value}
+                    className={item.id === value ? 'captain-option current' : 'captain-option'}
+                    data-testid={`captain-busy-${item.id}`}
+                    onClick={() => pick(item)}
+                  >
+                    <span>
+                      <strong>{item.name}</strong>
+                      <small className="captain-busy-orders num">
+                        {item.activeNumbers.map((number, index) => `طلب #${index + 1}: #${number}`).join(' · ')}
+                      </small>
+                    </span>
+                    <em className="busy">{runningLabel(item.activeNumbers.length)}</em>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <p className="captain-list-note">الاختيار هنا يضيف الطلب إلى كابتن لديه طلبات جارية.</p>
+          </>
+        )
+      ) : null}
+      {tab === 'search' ? (
+        <>
           <div className="captain-search">
             <input
               ref={search}
@@ -479,7 +555,7 @@ function CaptainPicker({
               onKeyDown={(event) => {
                 if (event.key === 'Enter') event.preventDefault()
               }}
-              placeholder="ابحث باسم الكابتن"
+              placeholder="الاسم أو الهاتف…"
               autoComplete="off"
               aria-label="بحث عن كابتن"
             />
@@ -488,7 +564,7 @@ function CaptainPicker({
                 type="button"
                 className="captain-search-clear"
                 data-testid="captain-search-clear"
-                aria-label="إلغاء البحث"
+                aria-label="مسح البحث"
                 onClick={() => {
                   setQuery('')
                   search.current?.focus()
@@ -498,30 +574,37 @@ function CaptainPicker({
               </button>
             ) : null}
           </div>
-          <ul role="listbox" aria-label="الكباتن المتاحون">
-            {visible.length === 0 ? (
-              <li className="captain-search-empty">لا كابتن متاح بهذا الاسم.</li>
-            ) : (
-              visible.map((item) => (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={item.id === value}
-                    className={item.id === value ? 'captain-option current' : 'captain-option'}
-                    onClick={() => {
-                      onChange(item.id)
-                      setOpen(false)
-                    }}
-                  >
-                    <strong>{item.name}</strong>
-                    {item.full ? <em className="full">دفتر ممتلئ</em> : null}
-                  </button>
-                </li>
-              ))
-            )}
-          </ul>
-        </div>
+          {needle.length === 0 ? (
+            <p className="captain-list-note">اكتب حرفاً واحداً على الأقل. النتائج من كل الكباتن.</p>
+          ) : results.length === 0 ? (
+            <p className="captain-list-note">لا كابتن بهذا الاسم.</p>
+          ) : (
+            <ul role="listbox" aria-label="نتائج البحث" className="captain-options">
+              {results.map((item) => {
+                const selectable = item.availability !== 'suspended'
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={item.id === value}
+                      aria-disabled={!selectable}
+                      disabled={!selectable}
+                      className={item.id === value ? 'captain-option current' : 'captain-option'}
+                      data-testid={`captain-result-${item.id}`}
+                      onClick={() => pick(item)}
+                    >
+                      <strong>{item.name}</strong>
+                      <em className={selectable ? (item.availability === 'assigned' ? 'busy' : item.full ? 'full' : 'available') : 'blocked'}>
+                        {stateLabel(item)}
+                      </em>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </>
       ) : null}
     </div>
   )
@@ -556,7 +639,20 @@ function OrderDetail({
   const chosen = findCaptain(state, captainId)
   const needsOverride = chosen ? isFull(state, chosen) : false
   const share = officeShare(order.fee)
-  const activeCaptains = state.captains.filter((item) => item.active)
+  const availableCaptains = assignableCaptains(state)
+  const allCaptains = state.captains.map((item) => ({
+    id: item.id,
+    name: item.name,
+    phone: item.phone,
+    availability: captainAvailability(state, item),
+    full: isFull(state, item),
+    activeNumbers: captainActiveOrders(state, item.id).map((row) => row.number),
+  }))
+  const availableIds = new Set(availableCaptains.map((item) => item.id))
+  const busyList = allCaptains.filter((item) => item.availability === 'assigned')
+  const chosenPick = allCaptains.find((item) => item.id === captainId)
+  const seq = captainOrderSequence(state, order)
+  const activeCount = captain ? captainActiveCount(state, captain.id) : 0
   const canEditFee = !readOnly && (order.status === 'waiting' || order.status === 'assigned')
 
   return (
@@ -565,6 +661,11 @@ function OrderDetail({
         <div>
           <p className="eyebrow">طلب</p>
           <h2 className="num">#{order.number}</h2>
+          {seq > 0 && captain ? (
+            <p className="seq-mark" data-testid="order-sequence">
+              <b>طلب #{seq}</b> لـ {captain.name} · {activeCount > 1 ? `لديه ${activeCount} طلبات جارية` : 'لا طلبات أخرى له'}
+            </p>
+          ) : null}
         </div>
         <p className="order-status">{STATUS_LABEL[order.status]}</p>
       </header>
@@ -582,15 +683,21 @@ function OrderDetail({
         >
           <div className="assign-row">
             <CaptainPicker
-              captains={activeCaptains.map((item) => ({
-                id: item.id,
-                name: item.name,
-                full: isFull(state, item),
-              }))}
+              available={allCaptains.filter((item) => availableIds.has(item.id))}
+              busy={busyList}
+              all={allCaptains}
               value={captainId}
               onChange={setCaptainId}
             />
-            <button type="submit" className="btn primary" data-testid="assign">إسناد الطلب</button>
+            {chosenPick && chosenPick.availability === 'assigned' ? (
+              <p className="banner mid addon-note" role="status" data-testid="addon-warning">
+                إسناد إضافي: {chosenPick.name} — {runningLabel(chosenPick.activeNumbers.length)} (
+                {chosenPick.activeNumbers.map((number, index) => `طلب #${index + 1}: #${number}`).join('، ')}). سيُضاف الطلب الحالي كطلب #{chosenPick.activeNumbers.length + 1}.
+              </p>
+            ) : null}
+            <button type="submit" className="btn primary" data-testid="assign">
+              {chosenPick && chosenPick.availability === 'assigned' ? 'إسناد إضافي' : 'إسناد الطلب'}
+            </button>
           </div>
           {needsOverride ? (
             <label>
@@ -598,9 +705,6 @@ function OrderDetail({
               <textarea data-testid="override" value={override} onChange={(event) => setOverride(event.target.value)} />
             </label>
           ) : null}
-          <p className="fine">
-            الموقوفون لا يظهرون: {state.captains.filter((item) => !item.active).map((item) => item.name).join('، ') || 'لا أحد'}.
-          </p>
         </form>
       ) : null}
 
@@ -609,8 +713,10 @@ function OrderDetail({
           {confirm === 'complete' ? (
             <div className="confirm">
               <p>
-                الإنهاء يستهلك ورقة ويجعل حصة المكتب {money(share)} داخلة في إغلاق اليوم حسب {commissionPolicyLabel()}.
-                لا تراجع من هذه الشاشة.
+                إنهاء الطلب #{seq} لـ {captain?.name ?? 'الكابتن'} يستهلك ورقة من دفتره، وجزء المكتب {money(share)} يدخل في إغلاق اليوم حسب {commissionPolicyLabel()}.
+                {activeCount > 1
+                  ? ` تبقى ${activeCount - 1} طلبات جارية له، فيبقى منطلقاً.`
+                  : ' لا طلبات جارية أخرى له، فيعود إلى قائمة المتاحين.'}
               </p>
               <div className="row-actions">
                 <button type="button" className="btn ghost" onClick={() => setConfirm(null)}>تراجع</button>
@@ -621,7 +727,7 @@ function OrderDetail({
             </div>
           ) : (
             <button type="button" className="btn primary" data-testid="complete" onClick={() => setConfirm('complete')}>
-              اكتملت الخدمة
+              إنهاء الطلب #{seq}
             </button>
           )}
         </div>
@@ -632,6 +738,12 @@ function OrderDetail({
         <div><dt>الهاتف</dt><dd className="num">{order.phone}</dd></div>
         <div><dt>الاستلام</dt><dd>{order.pickup}</dd></div>
         <div><dt>التسليم</dt><dd>{order.dropoff}</dd></div>
+        {order.items ? (
+          <div className="wide">
+            <dt>المشتريات / الأغراض</dt>
+            <dd data-testid="order-items">{order.items}</dd>
+          </div>
+        ) : null}
         <div><dt>الأجرة</dt><dd className="num">{money(order.fee)}</dd></div>
         <div><dt>التسجيل</dt><dd className="num">{damascusClock(order.registeredAt)}</dd></div>
         <div><dt>الكابتن</dt><dd>{captain ? captain.name : 'لم يُسند'}</dd></div>

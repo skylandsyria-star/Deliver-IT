@@ -11,6 +11,7 @@ import {
   INDIVIDUAL_CUSTOMER,
   isFull,
   currentCycleOrders,
+  cycleClosedToday,
   officeProfit,
   officeShare,
   textMatches,
@@ -23,7 +24,6 @@ import {
   type ExpenseDraft,
   type OfficeState,
   type Order,
-  type OrderStatus,
 } from '../orders/logic'
 import { useOrders } from '../orders/store'
 import type { OrdersFocus } from '../orders/OrdersPage'
@@ -31,34 +31,24 @@ import type { SectionId } from '../data'
 import { useCompany } from '../company/store'
 import { currentBookLimit, dailyClosePolicyLabel, inOperatingDay, inOperatingDayOn, operatingDayLabel, operatingDayYmd } from '../company/policy'
 import { DayInventorySection } from './Inventory'
+import { ReportsView } from '../company/ReportsView'
 import { processLogo } from './logo'
 import { ResetFilters, usePageState, useWindowScrollMemory } from '../ui/state'
-
-const PLACES = [
-  'طرطوس',
-  'دوير الشيخ سعد',
-  'الشيخ سعد',
-  'الحمرات',
-  'الكراج القديم',
-  'كراج جديد',
-  'سوق بسام حمشو',
-  'البورتو',
-  'كورنيش',
-  'مفرق الدوير',
-]
 
 export function SectionView({
   section,
   onOpenOrders,
+  onOpenReports,
   deskFocus,
   onDeskFocus,
 }: {
   section: SectionId
   onOpenOrders: (focus: NonNullable<OrdersFocus>) => void
+  onOpenReports: () => void
   deskFocus: DeskFocus
   onDeskFocus: (focus: DeskFocus) => void
 }) {
-  if (section === 'captains') return <CaptainsSection />
+  if (section === 'captains') return <CaptainsSection onOpenReports={onOpenReports} />
   if (section === 'customers') return <CustomersSection onOpenOrders={onOpenOrders} />
   if (section === 'collection') {
     return (
@@ -84,13 +74,13 @@ export function SectionView({
     )
   }
   if (section === 'activity') return <ActivitySection />
-  if (section === 'reports') return <ReportsSection onOpenOrders={onOpenOrders} />
+  if (section === 'reports') return <ReportsView now={Date.now()} testId="section-reports" />
   return <SettingsSection />
 }
 
 type ShiftFilter = 'all' | 'morning' | 'evening' | 'custom'
 
-function CaptainsSection() {
+function CaptainsSection({ onOpenReports }: { onOpenReports: () => void }) {
   const ordersApi = useOrders()
   const { state } = ordersApi
   const { company } = useCompany()
@@ -99,10 +89,7 @@ function CaptainsSection() {
   const { values: saved, set: save, reset: resetFilters } = usePageState(
     'captains',
     { query: '', filter: 'all', customId: '' },
-    {
-      url: { query: 'q', filter: 'shift', customId: 'custom' },
-      allowed: { filter: ['all', 'morning', 'evening', 'custom'] },
-    },
+    { allowed: { filter: ['all', 'morning', 'evening', 'custom'] } },
   )
   const query = saved.query
   const filter = saved.filter as ShiftFilter
@@ -121,7 +108,14 @@ function CaptainsSection() {
   useWindowScrollMemory(ordersCaptainId ? `captains:orders:${ordersCaptainId}` : 'captains')
 
   if (ordersCaptain) {
-    return <CaptainDayOrders captainId={ordersCaptain.id} captainName={ordersCaptain.name} onBack={() => setOrdersCaptainId(null)} />
+    return (
+      <CaptainDayOrders
+        captainId={ordersCaptain.id}
+        captainName={ordersCaptain.name}
+        onBack={() => setOrdersCaptainId(null)}
+        onOpenReports={onOpenReports}
+      />
+    )
   }
 
   return (
@@ -258,7 +252,13 @@ function CaptainsSection() {
 
 function captainOrdersToday(orders: Order[], captainId: string, now: number) {
   return orders
-    .filter((order) => order.captainId === captainId && order.assignedAt != null && inOperatingDay(order.assignedAt, now))
+    .filter(
+      (order) =>
+        order.archivedAt == null &&
+        order.captainId === captainId &&
+        order.assignedAt != null &&
+        inOperatingDay(order.assignedAt, now),
+    )
     .sort((a, b) => (a.assignedAt ?? 0) - (b.assignedAt ?? 0))
 }
 
@@ -266,15 +266,18 @@ export function CaptainDayOrders({
   captainId,
   captainName,
   onBack,
+  onOpenReports,
 }: {
   captainId: string
   captainName: string
   onBack: () => void
+  onOpenReports?: () => void
 }) {
   const { state } = useOrders()
   const now = Date.now()
   const today = operatingDayYmd(now)
   const rows = captainOrdersToday(state.orders, captainId, now)
+  const closedToday = cycleClosedToday(state, now)
 
   return (
     <section className="desk" data-testid="captain-day-orders" aria-label={`طلبات ${captainName} اليوم`}>
@@ -286,33 +289,41 @@ export function CaptainDayOrders({
         <p>طلبات اليوم · {damascusDayLabel(today)}</p>
       </header>
       {rows.length === 0 ? (
-        <p className="empty" data-testid="captain-orders-empty">لا طلبات أخذها هذا الكابتن اليوم.</p>
+        <p className="empty" data-testid="captain-orders-empty">
+          {closedToday
+            ? 'لا يوجد طلبات لهذا الكابتن اليوم بعد الإغلاق.'
+            : 'لا يوجد طلبات لهذا الكابتن اليوم.'}
+        </p>
       ) : (
         <div className="orders-table-wrap glass">
           <table className="orders-table" data-testid="captain-orders-table">
             <thead>
               <tr>
+                <th>الترتيب</th>
                 <th>الطلب</th>
                 <th>الحالة</th>
                 <th>العميل</th>
                 <th>الهاتف</th>
                 <th>الاستلام</th>
                 <th>التسليم</th>
+                <th>المشتريات / الأغراض</th>
                 <th>سعر الطلب</th>
                 <th>تاريخ ووقت الأخذ</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((order) => {
+              {rows.map((order, index) => {
                 const takenAt = order.assignedAt ?? order.registeredAt
                 return (
                   <tr key={order.number} data-testid={`captain-order-${order.number}`}>
+                    <td>طلب #{index + 1}</td>
                     <td className="num">#{order.number}</td>
                     <td>{STATUS_LABEL[order.status]}</td>
                     <td>{order.customerName}</td>
                     <td className="num">{order.phone}</td>
                     <td>{order.pickup}</td>
                     <td>{order.dropoff}</td>
+                    <td>{order.items || '—'}</td>
                     <td className="num">{money(order.fee)}</td>
                     <td className="num">
                       {damascusYmd(takenAt)} {damascusClock(takenAt)}
@@ -324,6 +335,18 @@ export function CaptainDayOrders({
           </table>
         </div>
       )}
+      {onOpenReports ? (
+        <div className="row-actions">
+          <button
+            type="button"
+            className="btn ghost"
+            data-testid="captain-orders-reports"
+            onClick={onOpenReports}
+          >
+            التقارير والجرد للتواريخ السابقة
+          </button>
+        </div>
+      ) : null}
     </section>
   )
 }
@@ -335,7 +358,6 @@ export function CustomersSection({ onOpenOrders }: { onOpenOrders: (focus: NonNu
   const { values: saved, set: save, reset: resetFilters } = usePageState(
     'customers',
     { query: '', category: 'all' },
-    { url: { query: 'q', category: 'cat' } },
   )
   const query = saved.query
   const activeCategory = saved.category
@@ -799,7 +821,7 @@ export function CollectionSection({
   readOnly?: boolean
 }) {
   const { state } = useOrders()
-  const { values: saved, set: save, reset: resetFilters } = usePageState('collection', { query: '' }, { url: { query: 'q' } })
+  const { values: saved, set: save, reset: resetFilters } = usePageState('collection', { query: '' })
   const query = saved.query
   const setQuery = (value: string) => save({ query: value })
   const [captainId, setCaptainId] = useState<string | null>(null)
@@ -850,12 +872,17 @@ export function CollectionSection({
     <section className="desk" data-testid="section-collection" aria-label="التحصيل">
       {notice ? <p className="banner ok" role="status" data-testid="pay-message">{notice}</p> : null}
       {readOnly ? <p className="banner">المدير يطّلع على التحصيل. تسجيل الدفع من حساب المشرف.</p> : null}
-      <article className="panel glass" data-testid="collection-remaining">
-        <header>
-          <h2>الباقي على الكباتن</h2>
-          <span>{money(remaining)}</span>
-        </header>
-        <p className="fine">الجرد وإغلاق يوم المكتب من قسم جرد اليوم. أي باقي بيضل ظاهر هون لحتى يندفع.</p>
+      <article className="collection-banner" data-testid="collection-banner" aria-label="ملخص التحصيل">
+        <span className="cb-tag">التحصيل</span>
+        <div className="cb-half">
+          <small>الدرج</small>
+          <strong className="num" data-testid="collection-drawer">{money(share)}</strong>
+        </div>
+        <span className="cb-sep" aria-hidden="true" />
+        <div className="cb-half">
+          <small>الباقي على الكباتن</small>
+          <strong className="num" data-testid="office-remaining">{money(remaining)}</strong>
+        </div>
       </article>
       {!readOnly && showClose ? (
         <article className="panel glass" data-testid="close-accounts">
@@ -899,18 +926,6 @@ export function CollectionSection({
           </ul>
         </article>
       ) : null}
-      <div className="stats">
-        <article className="stat glass">
-          <p>الدرج</p>
-          <strong className="num" data-testid="collection-drawer">{money(share).replace(' ل.س', '')}</strong>
-          <small>المجموعة النسب اليومية</small>
-        </article>
-        <article className="stat glass">
-          <p>الباقي على الكباتن</p>
-          <strong className="num" data-testid="office-remaining">{money(remaining).replace(' ل.س', '')}</strong>
-          <small>هذا الباقي ظاهر تحت، حتى بعد إغلاق اليوم</small>
-        </article>
-      </div>
       <article className="panel glass">
         <header>
           <h2>حسب الكابتن</h2>
@@ -977,20 +992,6 @@ export function CollectionSection({
           })}
         </ul>
       </article>
-      <article className="panel glass" data-testid="captain-balances">
-        <header>
-          <h2>وين الباقي؟</h2>
-          <span>كل مبلغ باقي ظاهر هون، حتى بعد إغلاق اليوم</span>
-        </header>
-        <ul>
-          {state.captains.map((item) => (
-            <li key={item.id}>
-              <b>{item.name}</b>
-              <strong className="num">{money(captainBalance(state, item.id))}</strong>
-            </li>
-          ))}
-        </ul>
-      </article>
       {!readOnly && paying ? (
         <PayDialog
           captainId={paying.id}
@@ -1026,7 +1027,6 @@ function CaptainCollection({
     'collection-captain',
     { period: 'day', anchor: today },
     {
-      url: { period: 'period', anchor: 'anchor' },
       allowed: { period: ['day', 'week', 'month'] },
       pattern: { anchor: /^\d{4}-\d{2}-\d{2}$/ },
     },
@@ -1653,58 +1653,6 @@ function ActivityForm({
         <button type="submit" className="btn primary" data-testid="save-activity">حفظ النشاط</button>
       </div>
     </form>
-  )
-}
-
-function ReportsSection({ onOpenOrders }: { onOpenOrders: (focus: NonNullable<OrdersFocus>) => void }) {
-  const { state } = useOrders()
-  useWindowScrollMemory('reports')
-  const counts = (['waiting', 'assigned', 'completed', 'cancelled'] as OrderStatus[]).map((status) => ({
-    status,
-    count: currentCycleOrders(state).filter((order) => order.status === status).length,
-  }))
-  return (
-    <section className="desk" data-testid="section-reports" aria-label="التقارير والجرد">
-      <p className="banner">اليوم التشغيلي {operatingDayLabel()}، لـ {state.settings.branch}.</p>
-      <article className="panel glass">
-        <header>
-          <h2>حركة الطلبات</h2>
-        </header>
-        <ul>
-          {counts.map((row) => (
-            <li key={row.status}>
-              <button type="button" className="row-link" data-testid={`report-${row.status}`} onClick={() => onOpenOrders({ tab: row.status })}>
-                <b>{STATUS_LABEL[row.status]}</b>
-                <strong className="num">{row.count}</strong>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </article>
-      <article className="panel glass">
-        <header>
-          <h2>العناوين</h2>
-        </header>
-        <ul>
-          {PLACES.map((place) => {
-            const count = state.orders.filter((order) => order.pickup === place || order.dropoff === place).length
-            return (
-              <li key={place}>
-                <button
-                  type="button"
-                  className="row-link"
-                  data-testid={`report-place-${place}`}
-                  onClick={() => onOpenOrders({ query: place })}
-                >
-                  <span>{place}</span>
-                  <strong className="num">{count}</strong>
-                </button>
-              </li>
-            )
-          })}
-        </ul>
-      </article>
-    </section>
   )
 }
 

@@ -20,6 +20,7 @@ export type Order = {
   phone: string
   pickup: string
   dropoff: string
+  items: string
   fee: number
   status: OrderStatus
   captainId: string | null
@@ -30,6 +31,8 @@ export type Order = {
   consumeSheet: boolean
   bookNumber: string | null
   override: OverrideNote | null
+  // وقت أرشفة الطلب عند إغلاق اليوم. الطلب المؤرشف لا يظهر في دورة اليوم النشطة.
+  archivedAt?: number | null
 }
 
 export type ClosedBook = { number: string; consumed: number; closedAt: number }
@@ -81,6 +84,8 @@ export type CycleClose = {
   ordersCancelled: number
   fees: number
   share: number
+  profit: number
+  incompleteOrders: number[]
   customerDebts: CycleCloseDebt[]
   orderNumbers: number[]
 }
@@ -180,6 +185,7 @@ export type OrderDraft = {
   phone: string
   pickup: string
   dropoff: string
+  items?: string
   fee: string
 }
 
@@ -322,6 +328,26 @@ export function dayInventory(state: OfficeState) {
   }
 }
 
+// ملخص ما سيُسجَّل في الجرد عند إغلاق اليوم: المدفوع، ذمم الكباتن، ذمم العملاء،
+// الأرباح (حصة المكتب)، والطلبات غير المنتهية التي تُوسم للمراجعة.
+export function closePreview(state: OfficeState) {
+  const inventory = dayInventory(state)
+  const totalDue = inventory.captains.reduce((sum, row) => sum + row.due + row.carriedIn, 0)
+  const totalPaid = inventory.captains.reduce((sum, row) => sum + row.paid, 0)
+  const totalRemaining = inventory.captains.reduce((sum, row) => sum + row.remaining, 0)
+  const incompleteOrders = currentCycleOrders(state)
+    .filter((order) => order.status === 'waiting' || order.status === 'assigned')
+    .map((order) => order.number)
+  return {
+    ...inventory,
+    totalDue,
+    totalPaid,
+    totalRemaining,
+    profit: inventory.share,
+    incompleteOrders,
+  }
+}
+
 export function officeProfit(state: OfficeState) {
   return state.payments.reduce((sum, payment) => sum + payment.amount, 0)
 }
@@ -364,7 +390,49 @@ export function findCaptain(state: OfficeState, captainId: string | null) {
   return state.captains.find((captain) => captain.id === captainId) ?? null
 }
 
+export type CaptainAvailability = 'waiting' | 'assigned' | 'suspended'
+
+// طلبات الكابتن الجارية (قيد الانطلاق) مرتبة زمنياً: طلب #1، طلب #2، ...
+export function captainActiveOrders(state: OfficeState, captainId: string) {
+  return state.orders
+    .filter((order) => order.captainId === captainId && order.status === 'assigned' && order.archivedAt == null)
+    .sort((a, b) => (a.assignedAt ?? 0) - (b.assignedAt ?? 0) || a.number - b.number)
+}
+
+export function captainActiveCount(state: OfficeState, captainId: string) {
+  return state.orders.filter(
+    (order) => order.captainId === captainId && order.status === 'assigned' && order.archivedAt == null,
+  ).length
+}
+
+// رقم الطلب ضمن طلبات الكابتن الجارية (1 للأقدم). يعود 0 إذا لم يكن الطلب جارياً.
+export function captainOrderSequence(state: OfficeState, order: Order) {
+  if (order.status !== 'assigned' || !order.captainId) return 0
+  const index = captainActiveOrders(state, order.captainId).findIndex((item) => item.number === order.number)
+  return index + 1
+}
+
+// الكابتن منطلق إذا كان عليه طلب قيد الانطلاق. الحالة تُشتق من الطلبات مباشرة
+// حتى يتحدّث التوفر فوراً عند الإسناد أو الإنهاء أو الإلغاء أو الاستعادة.
+export function captainOnOrder(state: OfficeState, captainId: string) {
+  return captainActiveCount(state, captainId) > 0
+}
+
+export function captainAvailability(state: OfficeState, captain: Captain): CaptainAvailability {
+  if (!captain.active) return 'suspended'
+  return captainOnOrder(state, captain.id) ? 'assigned' : 'waiting'
+}
+
+export function assignableCaptains(state: OfficeState) {
+  return state.captains.filter((captain) => captainAvailability(state, captain) === 'waiting')
+}
+
+export function busyCaptains(state: OfficeState) {
+  return state.captains.filter((captain) => captain.active && captainOnOrder(state, captain.id))
+}
+
 export function orderInCurrentCycle(state: OfficeState, order: Order) {
+  if (order.archivedAt != null) return false
   if (order.status === 'waiting' || order.status === 'assigned') return true
   const stamp = order.closedAt ?? order.registeredAt
   return stamp > (state.lastClosedAt ?? 0)
@@ -424,6 +492,7 @@ export function tryCreate(state: OfficeState, draft: OrderDraft, now: number): R
   const phone = clean(draft.phone).replace(/\s/g, '')
   const pickup = clean(draft.pickup)
   const dropoff = clean(draft.dropoff)
+  const items = clean(draft.items ?? '')
   const feeDigits = clean(draft.fee).replace(/[^\d]/g, '')
   const fee = Number(feeDigits)
 
@@ -441,6 +510,7 @@ export function tryCreate(state: OfficeState, draft: OrderDraft, now: number): R
     phone,
     pickup,
     dropoff,
+    items,
     fee,
     status: 'waiting',
     captainId: null,
@@ -495,6 +565,8 @@ export function tryAssign(
   if (!captain) return { ok: false, error: 'اختر كابتنًا من القائمة.' }
   if (!captain.active) return { ok: false, error: 'الكابتن موقوف. لا يمكن إسناد طلب جديد إليه.' }
 
+  // الإسناد الإضافي مسموح: يُضاف الطلب إلى طلبات الكابتن الجارية بترتيب زمني.
+  const wasBusy = captainOnOrder(state, captain.id)
   const full = isFull(state, captain)
   const reason = clean(overrideReason)
   if (full && reason.length < 3) {
@@ -509,12 +581,19 @@ export function tryAssign(
     override: full ? { reason, at: now } : null,
   })
 
+  const running = captainActiveOrders(next, captain.id)
+  const seq = running.findIndex((item) => item.number === order.number) + 1
+  const count = running.length
+  const fullNote = full ? ' مع تجاوز الدفتر. السبب محفوظ.' : ''
+
   return {
     ok: true,
     orderNumber: order.number,
-    message: full
-      ? `أُسند #${order.number} إلى ${captain.name} مع تجاوز الدفتر. السبب محفوظ، والورقة لم تُستهلك بعد.`
-      : `أُسند #${order.number} إلى ${captain.name} وخرج من قائمة الانتظار. الورقة تُستهلك عند الإنهاء فقط.`,
+    message: wasBusy
+      ? `أُسند #${order.number} إلى ${captain.name} كطلب إضافي (طلب #${seq} من ${count}). لديه ${count} طلبات جارية.${fullNote}`
+      : full
+        ? `أُسند #${order.number} إلى ${captain.name} مع تجاوز الدفتر. السبب محفوظ، والورقة لم تُستهلك بعد.`
+        : `أُسند #${order.number} إلى ${captain.name} وخرج من قائمة الانتظار. الورقة تُستهلك عند الإنهاء فقط.`,
     state: next,
   }
 }
@@ -782,6 +861,24 @@ export function tryAddCaptain(state: OfficeState, draft: CaptainDraft, now: numb
   }
 }
 
+export function tryUpdateCaptain(state: OfficeState, captainId: string, draft: CaptainDraft): Result {
+  const captain = findCaptain(state, captainId)
+  if (!captain) return { ok: false, error: 'الكابتن غير موجود.' }
+  const name = clean(draft.name)
+  const phone = clean(draft.phone).replace(/\s/g, '')
+  if (name.length < 2) return { ok: false, error: 'اكتب اسم الكابتن.' }
+  if (!/^09\d{8}$/.test(phone)) return { ok: false, error: 'رقم الهاتف يجب أن يبدأ بـ 09 ويتكوّن من 10 أرقام.' }
+  if (state.captains.some((item) => item.id !== captainId && item.phone === phone)) {
+    return { ok: false, error: 'هذا الرقم مسجّل لكابتن آخر.' }
+  }
+  return {
+    ok: true,
+    orderNumber: 0,
+    message: `حُدّث ${name}.`,
+    state: replaceCaptain(state, { ...captain, name, phone }),
+  }
+}
+
 export function trySetCaptainActive(state: OfficeState, captainId: string, active: boolean): Result {
   const captain = findCaptain(state, captainId)
   if (!captain) return { ok: false, error: 'الكابتن غير موجود.' }
@@ -803,42 +900,55 @@ export function tryCloseDay(state: OfficeState, now: number): Result {
   if (cycleClosedToday(state, now)) {
     return { ok: false, error: 'دورة هذا اليوم التشغيلي مغلقة أصلاً.' }
   }
-  const rows = settlementRows(state)
-  const totalRemaining = rows.reduce((sum, row) => sum + row.remaining, 0)
+  const preview = closePreview(state)
+  const rows = preview.captains
+  const totalRemaining = preview.totalRemaining
   const policy = currentDailyClosePolicy()
   if (policy === 'block' && totalRemaining > 0) {
     return { ok: false, error: 'سياسة الشركة تمنع إغلاق الدورة وفي باقي على الكباتن.' }
   }
   const carriedByCaptain = Object.fromEntries(rows.map((row) => [row.captainId, row.remaining]))
-  const inventory = dayInventory(state)
+  const cycleOrders = currentCycleOrders(state)
   const close: CycleClose = {
     id: `close-${now}`,
     operatingDay: operatingDayYmd(now),
     closedAt: now,
     policy,
     captains: rows,
-    totalDue: rows.reduce((sum, row) => sum + row.due + row.carriedIn, 0),
-    totalPaid: rows.reduce((sum, row) => sum + row.paid, 0),
+    totalDue: preview.totalDue,
+    totalPaid: preview.totalPaid,
     totalRemaining,
-    ordersTotal: inventory.ordersTotal,
-    ordersWaiting: inventory.ordersWaiting,
-    ordersAssigned: inventory.ordersAssigned,
-    ordersCompleted: inventory.ordersCompleted,
-    ordersCancelled: inventory.ordersCancelled,
-    fees: inventory.fees,
-    share: inventory.share,
-    customerDebts: inventory.customerDebts,
-    orderNumbers: inventory.orderNumbers,
+    ordersTotal: preview.ordersTotal,
+    ordersWaiting: preview.ordersWaiting,
+    ordersAssigned: preview.ordersAssigned,
+    ordersCompleted: preview.ordersCompleted,
+    ordersCancelled: preview.ordersCancelled,
+    fees: preview.fees,
+    share: preview.share,
+    profit: preview.profit,
+    incompleteOrders: preview.incompleteOrders,
+    customerDebts: preview.customerDebts,
+    orderNumbers: preview.orderNumbers,
   }
+  // أرشفة كل طلبات الدورة: تُصفَّر عدادات اليوم النشطة وتعود الكباتن للمتاحين.
+  const archivedNumbers = new Set(cycleOrders.map((order) => order.number))
+  const orders = state.orders.map((order) =>
+    archivedNumbers.has(order.number) ? { ...order, archivedAt: now } : order,
+  )
+  const incompleteNote =
+    preview.incompleteOrders.length > 0
+      ? ` ${preview.incompleteOrders.length} معاملة غير منتهية حُفظت للمراجعة.`
+      : ''
   return {
     ok: true,
     orderNumber: 0,
     message:
       totalRemaining === 0
-        ? 'أُغلق يوم المكتب. حسابات الكباتن المسدّدة رجعت صفر.'
-        : `أُغلق يوم المكتب. الباقي ${totalRemaining} ل.س ظاهر كدين على الكباتن.`,
+        ? `أُغلق اليوم وتُصفّرت بياناته النشطة.${incompleteNote || ' حسابات الكباتن المسدّدة رجعت صفر.'}`
+        : `أُغلق اليوم وتُصفّرت بياناته النشطة.${incompleteNote} الباقي ${totalRemaining} ل.س ظاهر كدين على الكباتن.`,
     state: {
       ...state,
+      orders,
       lastClosedAt: now,
       lastClosedDay: close.operatingDay,
       carriedByCaptain,

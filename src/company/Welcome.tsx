@@ -3,6 +3,7 @@ import { Icon } from '../icons'
 import type { IconName } from '../data'
 import { useCompany } from './store'
 import { WeatherIcon, useWeather, weatherGreeting, weatherKind, weatherLabel, weatherWarnings } from '../weather'
+import { BrandLogo } from '../ui/BrandLogo'
 
 const WELCOME_FEATURES: { icon: IconName; label: string }[] = [
   { icon: 'orders', label: 'قائمة انتظار حيّة' },
@@ -29,6 +30,7 @@ export function WelcomePopup({ clock, onEnter }: { clock: string; onEnter: () =>
       >
         <time className="welcome-clock num" dateTime={clock}>{clock}</time>
 
+        <BrandLogo className="welcome-brand" />
         <h2 id="welcome-title">مرحباً</h2>
         <p className="welcome-lead" data-testid="welcome-greeting">{weatherGreeting(data)}</p>
 

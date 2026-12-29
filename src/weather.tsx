@@ -84,12 +84,10 @@ function readCache(latitude: number, longitude: number, allowStale: boolean): We
 
 async function fetchWeather(latitude: number, longitude: number, signal: AbortSignal): Promise<WeatherData | null> {
   try {
+    // الطقس يأتي عبر خادمنا حتى لا تُرسل إحداثيات المكتب إلى موقع خارجي من المتصفح.
     const url =
-      'https://api.open-meteo.com/v1/forecast' +
-      `?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}` +
-      '&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m' +
-      '&daily=weather_code,temperature_2m_max,temperature_2m_min,wind_speed_10m_max,precipitation_probability_max' +
-      '&timezone=auto&forecast_days=1'
+      '/api/weather' +
+      `?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`
     const response = await fetch(url, { signal })
     if (!response.ok) return null
     const body = (await response.json()) as {

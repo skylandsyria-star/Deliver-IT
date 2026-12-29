@@ -1,0 +1,15 @@
+[Unit]
+Description=DeliverIT web and API server
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=deliverit
+WorkingDirectory=/opt/deliverit
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node --env-file-if-exists=.env server/index.ts
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
